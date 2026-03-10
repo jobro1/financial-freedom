@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>MIRA</title>
+    <link rel="stylesheet" type="text/css" href="../static/style.css" >
+</head>
+<body>
+    <div>
+        <h2>MIRA</h2>
+        <div id="container">
+            <div id="chatbox">
+                {% if question %}
+                    <p><b>User:</b> {{question}}</p>
+                {% endif %}
+
+                {% if answer %}
+                    <p><b>Bot:</b> {{answer}}</p>
+                {% endif %}
+
+                <!-- Input en de knop onderin de chatbox -->
+                <form method="POST" id="input-container">
+                    <input type="text" name="question" id="chat-input" placeholder="Typ je vraag...">
+                    <button type="submit" id="chat-button">Send</button>
+                </form>
+
+            </div>
+
+            <div id="sources">
+                <b>Sources</b>
+                {% if answer %}
+                    <ul>
+                        <li>Bron 1</li>
+                        <li>Bron 2</li>
+                    </ul>
+                {% endif %}
+            </div>
+
+        </div>
+
+    </div>
+
+</body>
+</html>
