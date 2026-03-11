@@ -1,7 +1,14 @@
-# import LLM
+#import LLM
 import httpClient
 
-
+# Chatbot test
+# Starting a new chat
+# first_run = LLM.chat_with_ollama("NULL", "Hi, my name is Gemini!")
+# print(first_run)
+#
+# # Continuing that same chat using the returned ID
+# second_run = LLM.chat_with_ollama(first_run['chat_id'], "What is my name?")
+# print(second_run['response'])
 
 
 
