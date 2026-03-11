@@ -1,0 +1,23 @@
+meta {
+  name: POST first chat
+  type: http
+  seq: 2
+}
+
+post {
+  url: http://127.0.0.1:8000/chat
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "chat_id": "NULL",
+    "message": "Can you remember the number 2974 for me? Only respond with okay and the number if you understand."
+  }
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}
