@@ -2,17 +2,23 @@ from flask import Flask, render_template, request
 
 app = Flask(__name__)
 
+chat_history = []
+
 @app.route("/", methods=["GET","POST"])
 def chat():
     question = ""
     answer = ""
-    # sources = []
 
     # als gebruiker een vraag stuurt
     if request.method == "POST":
         question = request.form["question"]
         answer = "Dit is een voorbeeld antwoord."
 
+        chat_history.append({
+            "question": question,
+            "answer": answer,
+            "sources": ["Bron 1", "Bron 2"]
+        })
         # Retrieval step voorbeeld
         # retrieved_info = search_database(question) # Returnt bijvoorbeeld een directory of JSON [{'text': ..., 'source':...}]
 
@@ -25,8 +31,7 @@ def chat():
 
     return render_template(
         "UI_opzet.html",
-        question=question,
-        answer=answer
+        chat_history=chat_history,
     )
 
 app.run(debug=True)

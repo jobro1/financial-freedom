@@ -9,47 +9,41 @@
         <h2>MIRA</h2>
         <div id="container">
             <div id="chatbox">
-                {% if question %}
-                    <p><b>User:</b> {{question}}</p>
-                {% endif %}
+                <div id="messages">
+                {% for chat in chat_history %}
+                <p><b>User:</b> {{ chat.question }}</p>
+                <p><b>Bot:</b> {{ chat.answer }}</p>
+                {% endfor %}
+                </div>
 
-                {% if answer %}
-                    <p><b>Bot:</b> {{answer}}</p>
-                {% endif %}
-
-                <!-- Input en de knop onderin de chatbox -->
                 <form method="POST" id="input-container">
                     <input type="text" name="question" id="chat-input" placeholder="Typ je vraag...">
                     <button type="submit" id="chat-button">Send</button>
                 </form>
+                </div>
 
-            </div>
-
-            <div id="sources">
-                <b>Sources</b>
-                {% if answer %}
-                    <ul>
-                        <li>Bron 1</li>
-                        <li>Bron 2</li>
-                    </ul>
-                {% endif %}
-            </div>
-
-           <!-- Code om door sources te loopen:
             <div id="sources">
             <b>Sources</b>
-            {% if sources %}
+            {% if chat_history %}
+                {% set last_chat = chat_history[-1] %}
+                {% if last_chat.sources %}
                 <ul>
-                    {% for src in sources %}
+                    {% for src in last_chat.sources %}
                     <li>{{ src }}</li>
                     {% endfor %}
                 </ul>
-            {% endif %}
-            </div>-->
-
+                {% endif %}
+                {% endif %}
+            </div>
         </div>
-
     </div>
 
 </body>
+
+<script>
+    var messages = document.getElementById("messages");
+    messages.scrollTop = messages.scrollHeight;
+</script>
+
 </html>
+

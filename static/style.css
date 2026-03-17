@@ -1,3 +1,7 @@
+* {
+    box-sizing: border-box;
+}
+
 body{
     display: flex;
     justify-content: center;
@@ -8,17 +12,28 @@ body{
 #container{
     display: flex;
     gap: 20px;
+    align-items: stretch;
 }
 
 #chatbox{
     border: 1px solid black;
     width: 400px;
     height: 300px;
-    padding: 10px;
-    overflow: auto; /*scrollen als er veel tekst in staat*/
     display: flex;
-    flex-direction: column; /*berichten komen onder elkaar te staan*/
-    justify-content:flex-end; /*input blijft onderaan staan*/
+    flex-direction: column;
+}
+
+#messages{
+    flex: 1;
+    overflow-y: auto;       /* scrollen */
+    padding: 10px;
+}
+
+#input-container{
+    display: flex;
+    gap: 10px;
+    padding: 10px;
+    border-top: 1px solid #ccc;
 }
 
 #sources{
