@@ -1,0 +1,76 @@
+* {
+    box-sizing: border-box;
+}
+
+body{
+    display: flex;
+    justify-content: center;
+    margin-top: 60px;
+    font-family: Arial, sans-serif;
+}
+
+#container{
+    display: flex;
+    gap: 20px;
+    align-items: stretch;
+}
+
+#chatbox{
+    border: 1px solid black;
+    width: 400px;
+    height: 300px;
+    display: flex;
+    flex-direction: column;
+}
+
+#messages{
+    flex: 1;
+    overflow-y: auto;       /* scrollen */
+    padding: 10px;
+}
+
+#input-container{
+    display: flex;
+    gap: 10px;
+    padding: 10px;
+    border-top: 1px solid #ccc;
+}
+
+#sources{
+    border: 1px solid black;
+    width: 200px;
+    height: 300px;
+    padding: 10px;
+}
+
+/*container om input en knop naast elkaar te zetten*/
+#input-container{
+    display: flex;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+#chat-input{
+    flex: 1; /*input krijgt veel ruimte en knop blijft vaste breedte*/
+    padding: 10px;
+    font-size: 16px;
+    border: 1px solid #ccc;
+    border-radius: 5px;
+    box-sizing: border-box;
+}
+
+/* Send knop */
+#chat-button{
+    padding: 10px 20px;
+    font-size: 16px;
+    background-color: #4CAF50;
+    color: white;
+    border: none;
+    border-radius: 5px;
+}
+
+#chat-button:hover{
+    background-color: #45a049;
+}
+
+h2 {text-align: center;}

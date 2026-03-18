@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>MIRA</title>
+    <link rel="stylesheet" type="text/css" href="../static/style.css" >
+</head>
+<body>
+    <div>
+        <h2>MIRA</h2>
+        <div id="container">
+            <div id="chatbox">
+                <div id="messages">
+                {% for chat in chat_history %}
+                <p><b>User:</b> {{ chat.question }}</p>
+                <p><b>Bot:</b> {{ chat.answer }}</p>
+                {% endfor %}
+                </div>
+
+                <form method="POST" id="input-container">
+                    <input type="text" name="question" id="chat-input" placeholder="Typ je vraag...">
+                    <button type="submit" id="chat-button">Send</button>
+                </form>
+                </div>
+
+            <div id="sources">
+            <b>Sources</b>
+            {% if chat_history %}
+                {% set last_chat = chat_history[-1] %}
+                {% if last_chat.sources %}
+                <ul>
+                    {% for src in last_chat.sources %}
+                    <li>{{ src }}</li>
+                    {% endfor %}
+                </ul>
+                {% endif %}
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+</body>
+
+<script>
+    var messages = document.getElementById("messages");
+    messages.scrollTop = messages.scrollHeight;
+</script>
+
+</html>
+
