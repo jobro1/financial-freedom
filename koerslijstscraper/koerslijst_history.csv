@@ -1,0 +1,7 @@
+company,ticker,topic,date,current_price,previous_close,change,change_pct,volume,ma20,ma50,signal
+Johnson & Johnson,JNJ,price,2026-03-20,235.37,237.6,-2.23,-0.94,17149592,242.6465,233.3938,BUY
+Pfizer,PFE,price,2026-03-20,26.97,27.41,-0.44,-1.61,62061436,27.0315,26.5455,BUY
+Novartis,NVS,price,2026-03-20,146.03,148.19,-2.16,-1.46,1777855,156.6709,150.973,BUY
+Roche,RHHBY,price,2026-03-20,47.39,48.41,-1.02,-2.11,210208,53.4175,54.0854,SELL
+Merck,MRK,price,2026-03-20,114.18,114.2,-0.02,-0.02,10340802,117.4835,114.8877,BUY
+AstraZeneca,AZN,price,2026-03-20,183.6,188.93,-5.33,-2.82,2067896,196.9215,192.8193,BUY
