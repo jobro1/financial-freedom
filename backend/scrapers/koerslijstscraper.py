@@ -2,6 +2,7 @@ from datetime import datetime
 import os
 import pandas as pd
 import yfinance as yf
+import json
 
 tickers = {
     "Johnson & Johnson": "JNJ",
@@ -73,12 +74,23 @@ for company, ticker in tickers.items():
 df = pd.DataFrame(rows)
 
 if not df.empty:
-    df.to_csv("koerslijst_latest.csv", index=False)
-
-    if os.path.exists("koerslijst_history.csv"):
-        df.to_csv("koerslijst_history.csv", mode="a", header=False, index=False)
+    data = df.to_dict('records')
+    
+    # Save latest
+    with open("backend/data/koerslijst_latest.json", 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=4, ensure_ascii=False)
+    
+    # Append to history
+    json_path = "backend/data/koerslijst_history.json"
+    if os.path.exists(json_path):
+        with open(json_path, 'r', encoding='utf-8') as f:
+            existing = json.load(f)
+        existing.extend(data)
+        with open(json_path, 'w', encoding='utf-8') as f:
+            json.dump(existing, f, indent=4, ensure_ascii=False)
     else:
-        df.to_csv("koerslijst_history.csv", index=False)
+        with open(json_path, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=4, ensure_ascii=False)
 
 print("Aantal records:", len(df))
 print(df)
