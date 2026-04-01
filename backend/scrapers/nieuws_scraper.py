@@ -1,211 +1,125 @@
-from datetime import datetime
-
-import feedparser
-from newspaper import Article
-import pandas as pd
-import urllib.parse
-import requests
 import os
 import json
+import requests
 import yfinance as yf
+from datetime import datetime
+from newspaper import Article
+from dotenv import load_dotenv
+from azure.storage.blob import BlobServiceClient, ContentSettings
 
-tickers = {
-    "Johnson & Johnson": "JNJ",
-    "Pfizer": "PFE",
-    "Novartis": "NVS",
-    "Roche": "RHHBY",
-    "Merck": "MRK",
-    "AstraZeneca": "AZN"
+# Load credentials
+load_dotenv()
+
+# --- CONFIGURATION ---
+TICKERS = {
+    "Johnson & Johnson": "JNJ", "Pfizer": "PFE", "Novartis": "NVS",
+    "Roche": "RHHBY", "Merck": "MRK", "AstraZeneca": "AZN"
 }
 
-# load already scraped urls
-seen_urls = set()
-if os.path.exists("seen_urls.txt"):
-    with open("seen_urls.txt") as f:
-        seen_urls = set(f.read().splitlines())
+CONNECTION_STRING = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
+CONTAINER_NAME = os.getenv("AZURE_CONTAINER_NAME")
+SEEN_URLS_BLOB = "config/seen_urls.txt"
 
-articles = []
+# --- CLOUD STATE HELPERS ---
+def get_seen_urls_from_blob():
+    try:
+        service_client = BlobServiceClient.from_connection_string(CONNECTION_STRING)
+        blob_client = service_client.get_blob_client(container=CONTAINER_NAME, blob=SEEN_URLS_BLOB)
+        if blob_client.exists():
+            data = blob_client.download_blob().readall().decode('utf-8')
+            return set(data.splitlines())
+    except Exception as e:
+        print(f"⚠️ State Warning: {e}")
+    return set()
 
-print("Start time: " + datetime.now().strftime("%m/%d/%Y %H:%M:%S"))
+def save_seen_urls_to_blob(url_set):
+    try:
+        service_client = BlobServiceClient.from_connection_string(CONNECTION_STRING)
+        blob_client = service_client.get_blob_client(container=CONTAINER_NAME, blob=SEEN_URLS_BLOB)
+        blob_client.upload_blob("\n".join(url_set), overwrite=True)
+        print(f"✅ State Synced: {len(url_set)} URLs in cloud.")
+    except Exception as e:
+        print(f"❌ State Sync Failed: {e}")
 
-for company, ticker in tickers.items():
-    print("Scraping company: " + company)
-    news = yf.Ticker(ticker).news
+def upload_news_to_blob(data_list, blob_name):
+    try:
+        service_client = BlobServiceClient.from_connection_string(CONNECTION_STRING)
+        blob_client = service_client.get_blob_client(container=CONTAINER_NAME, blob=blob_name)
+        json_data = json.dumps(data_list, indent=4, ensure_ascii=False)
+        blob_client.upload_blob(json_data, overwrite=True, content_settings=ContentSettings(content_type='application/json'))
+        print(f"✅ News Batch Uploaded to Blob: {blob_name}")
+    except Exception as e:
+        print(f"❌ Blob Upload Failed: {e}")
 
-    def _get_url(item: dict) -> str | None:
-        # yfinance returns varying structures; support legacy and current formats
-        if isinstance(item, dict):
-            if "link" in item:
-                return item.get("link")
-            content = item.get("content") or {}
-            if isinstance(content, dict):
-                # prefer clickThroughUrl, fallback to canonicalUrl
-                for key in ("clickThroughUrl", "canonicalUrl"):
-                    if key in content and isinstance(content[key], dict):
-                        url = content[key].get("url")
-                        if url:
-                            return url
-        return None
+# --- SCRAPER LOGIC ---
+def _recommendation_logic(title, text):
+    neg = ["drop", "slides", "down", "fall", "lawsuit", "recall", "delay", "miss", "fraud"]
+    pos = ["rise", "up", "gain", "beats", "record", "strong", "surge", "approve", "win"]
+    text_low = f"{title} {text}".lower()
+    neg_hits = [k for k in neg if k in text_low]
+    pos_hits = [k for k in pos if k in text_low]
+    if len(neg_hits) > len(pos_hits): return "Pull Out", f"Negative hits: {', '.join(neg_hits[:2])}"
+    if len(pos_hits) > len(neg_hits): return "Invest", f"Positive hits: {', '.join(pos_hits[:2])}"
+    return "Hold", "Neutral signals."
 
-    def _get_title(item: dict) -> str | None:
-        if isinstance(item, dict):
-            if "title" in item:
-                return item.get("title")
-            content = item.get("content") or {}
-            if isinstance(content, dict):
-                return content.get("title")
-        return None
-
-    def _get_date(item: dict) -> str | None:
-        # Prefer a timestamp if provided; otherwise fall back to ISO datetime
-        if isinstance(item, dict) and "providerPublishTime" in item:
-            try:
-                return datetime.fromtimestamp(item["providerPublishTime"]).strftime("%Y-%m-%d %H:%M:%S")
-            except Exception:
-                pass
+def _get_url(item):
+    if isinstance(item, dict):
+        if "link" in item: return item.get("link")
         content = item.get("content") or {}
-        if isinstance(content, dict):
-            pub_date = content.get("pubDate")
-            if isinstance(pub_date, str):
-                try:
-                    # strip Z from end so fromisoformat can parse
-                    if pub_date.endswith("Z"):
-                        pub_date = pub_date[:-1]
-                    return datetime.fromisoformat(pub_date).strftime("%Y-%m-%d %H:%M:%S")
-                except Exception:
-                    pass
-        return None
+        for key in ("clickThroughUrl", "canonicalUrl"):
+            u = content.get(key)
+            if isinstance(u, dict): return u.get("url")
+    return None
 
-    for item in news:
-        url = _get_url(item)
-        if not url:
-            # Unknown item format; skip it
-            continue
+# --- MAIN ---
+if __name__ == "__main__":
+    seen_urls = get_seen_urls_from_blob()
+    all_new_articles = []
+    
+    session = requests.Session()
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
-        # skip if already scraped
-        if url in seen_urls:
-            continue
+    print(f"Scraper Started: {datetime.now()}")
+
+    for company, ticker in TICKERS.items():
+        print(f"Checking {ticker}...")
         try:
-            # follow redirect to original article
-            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"})
-            final_url = r.url
-            article = Article(final_url)
-            article.download()
-            article.parse()
-            if not article.text.strip():
-                # skip if text is still empty
-                continue
-            articles.append({
-                "company": company,
-                "topic": "news",
-                "title": _get_title(item) or "",
-                "text": article.text,
-                "url": final_url,
-                "date": _get_date(item) or ""
-            })
-            seen_urls.add(final_url)
-        except Exception:
-            continue
+            news = yf.Ticker(ticker).news
+            for item in news:
+                url = _get_url(item)
+                if not url or url in seen_urls: continue
 
-# save results
-df = pd.DataFrame(articles)
-if not df.empty:
-    if os.path.exists("pharma_news.csv"):
-        df.to_csv("pharma_news.csv", mode="a", header=False, index=False)
+                try:
+                    resp = session.get(url, headers=headers, timeout=10)
+                    if resp.status_code != 200: continue
+                    
+                    article = Article(url)
+                    article.set_html(resp.text)
+                    article.parse()
+                    
+                    if not article.text.strip(): continue
+
+                    rec, reason = _recommendation_logic(article.title, article.text)
+                    
+                    all_new_articles.append({
+                        "company": company, "ticker": ticker, "topic": "news",
+                        "title": article.title, "text": article.text, "url": url,
+                        "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "recommendation": rec, "reason": reason
+                    })
+                    seen_urls.add(url)
+                except: continue
+        except Exception as e:
+            print(f"Error {ticker}: {e}")
+
+    if all_new_articles:
+        # Step 1: Upload JSON batch to Blob
+        batch_name = f"news/batch_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
+        upload_news_to_blob(all_new_articles, batch_name)
+
+        # Step 2: Sync seen URLs so we don't repeat
+        save_seen_urls_to_blob(seen_urls)
     else:
-        df.to_csv("pharma_news.csv", index=False)
-
-# Save a JSONL file suitable for Ollama fine-tuning
-# Each line is a JSON object with prompt and completion.
-
-def _recommendation_from_text(title: str, text: str) -> tuple[str, str]:
-    # Simple heuristic rules to generate a recommendation label and reasoning.
-    # This is for training data; the model can learn from these patterns.
-    negative_keywords = [
-        "drop",
-        "slides",
-        "down",
-        "fall",
-        "lawsuit",
-        "recall",
-        "delay",
-        "miss",
-        "cut",
-        "pulled",
-        "fraud",
-        "investigation",
-        "warning",
-        "decline",
-        "loss",
-        "default",
-    ]
-    positive_keywords = [
-        "rise",
-        "up",
-        "gain",
-        "beats",
-        "record",
-        "strong",
-        "surge",
-        "approve",
-        "win",
-        "acquire",
-        "expands",
-        "growth",
-        "upgrade",
-        "buy",
-        "revenue",
-        "profit",
-    ]
-
-    text_low = "".join((title or "", " ", text or "")).lower()
-
-    for kw in negative_keywords:
-        if kw in text_low:
-            return (
-                "Pull Out",
-                f"Detected negative signal '{kw}' in the article text/title."
-            )
-
-    for kw in positive_keywords:
-        if kw in text_low:
-            return (
-                "Invest",
-                f"Detected positive signal '{kw}' in the article text/title."
-            )
-
-    return ("Hold", "No strong positive or negative signal detected in the article text/title.")
-
-
-if articles:
-    with open("ollama_training_data.jsonl", "a", encoding="utf-8") as f:
-        for article in articles:
-            title = article.get("title", "")
-            text = article.get("text", "")
-            rec, reason = _recommendation_from_text(title, text)
-
-            prompt = (
-                "You are a financial analyst.\n"
-                "Read the following news article and decide whether an investor should Invest, Hold, or Pull Out of the company.\n"
-                "Provide a one-line recommendation and a brief reasoning.\n\n"
-                f"Company: {article['company']}\n"
-                f"Title: {title}\n\n"
-                f"Article:\n{text}\n\n"
-                "Recommendation:"
-            )
-
-            completion = (
-                f"{rec}\n"
-                f"Reason: {reason}\n"
-            )
-
-            record = {"prompt": prompt, "completion": completion}
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
-
-with open("seen_urls.txt", "w", encoding="utf-8") as f:
-    for url in seen_urls:
-        f.write(url + "\n")
-
-print("New articles added:", len(df))
-
-print("End time: " + datetime.now().strftime("%m/%d/%Y %H:%M:%S"))
+        print("No new news found to upload.")
+    
+    print("Scraper Finished.")
