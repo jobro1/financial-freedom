@@ -1,162 +1,125 @@
 import os
 import json
 import requests
-import pandas as pd
 import yfinance as yf
-import psycopg2
-from psycopg2.extras import Json
 from datetime import datetime
 from newspaper import Article
 from dotenv import load_dotenv
-from sentence_transformers import SentenceTransformer
+from azure.storage.blob import BlobServiceClient, ContentSettings
 
-# Load environment variables for DB and AI
+# Load credentials
 load_dotenv()
 
 # --- CONFIGURATION ---
 TICKERS = {
-    "Johnson & Johnson": "JNJ",
-    "Pfizer": "PFE",
-    "Novartis": "NVS",
-    "Roche": "RHHBY",
-    "Merck": "MRK",
-    "AstraZeneca": "AZN"
+    "Johnson & Johnson": "JNJ", "Pfizer": "PFE", "Novartis": "NVS",
+    "Roche": "RHHBY", "Merck": "MRK", "AstraZeneca": "AZN"
 }
 
-# Load the local free embedding model
-model = SentenceTransformer('all-MiniLM-L6-v2')
+CONNECTION_STRING = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
+CONTAINER_NAME = os.getenv("AZURE_CONTAINER_NAME")
+SEEN_URLS_BLOB = "config/seen_urls.txt"
 
-def get_embedding(text):
-    """Generates a 384-dimension vector locally."""
-    return model.encode(text).tolist()
+# --- CLOUD STATE HELPERS ---
+def get_seen_urls_from_blob():
+    try:
+        service_client = BlobServiceClient.from_connection_string(CONNECTION_STRING)
+        blob_client = service_client.get_blob_client(container=CONTAINER_NAME, blob=SEEN_URLS_BLOB)
+        if blob_client.exists():
+            data = blob_client.download_blob().readall().decode('utf-8')
+            return set(data.splitlines())
+    except Exception as e:
+        print(f"⚠️ State Warning: {e}")
+    return set()
 
-def connect_db():
-    return psycopg2.connect(
-        host=os.getenv("DB_HOST"),
-        database=os.getenv("DB_NAME"),
-        user=os.getenv("DB_USER"),
-        password=os.getenv("DB_PASS"),
-        port=os.getenv("DB_PORT"),
-        sslmode="require"
-    )
+def save_seen_urls_to_blob(url_set):
+    try:
+        service_client = BlobServiceClient.from_connection_string(CONNECTION_STRING)
+        blob_client = service_client.get_blob_client(container=CONTAINER_NAME, blob=SEEN_URLS_BLOB)
+        blob_client.upload_blob("\n".join(url_set), overwrite=True)
+        print(f"✅ State Synced: {len(url_set)} URLs in cloud.")
+    except Exception as e:
+        print(f"❌ State Sync Failed: {e}")
 
-# --- HEURISTIC ENGINE ---
+def upload_news_to_blob(data_list, blob_name):
+    try:
+        service_client = BlobServiceClient.from_connection_string(CONNECTION_STRING)
+        blob_client = service_client.get_blob_client(container=CONTAINER_NAME, blob=blob_name)
+        json_data = json.dumps(data_list, indent=4, ensure_ascii=False)
+        blob_client.upload_blob(json_data, overwrite=True, content_settings=ContentSettings(content_type='application/json'))
+        print(f"✅ News Batch Uploaded to Blob: {blob_name}")
+    except Exception as e:
+        print(f"❌ Blob Upload Failed: {e}")
+
+# --- SCRAPER LOGIC ---
 def _recommendation_logic(title, text):
-    negative_keywords = ["drop", "slides", "down", "fall", "lawsuit", "recall", "delay", "miss", "cut", "pulled", "fraud", "investigation", "warning", "decline", "loss", "default"]
-    positive_keywords = ["rise", "up", "gain", "beats", "record", "strong", "surge", "approve", "win", "acquire", "expands", "growth", "upgrade", "buy", "revenue", "profit"]
-
+    neg = ["drop", "slides", "down", "fall", "lawsuit", "recall", "delay", "miss", "fraud"]
+    pos = ["rise", "up", "gain", "beats", "record", "strong", "surge", "approve", "win"]
     text_low = f"{title} {text}".lower()
-    
-    # Count occurrences to avoid "Single Word" errors
-    neg_hits = [kw for kw in negative_keywords if kw in text_low]
-    pos_hits = [kw for kw in positive_keywords if kw in text_low]
+    neg_hits = [k for k in neg if k in text_low]
+    pos_hits = [k for k in pos if k in text_low]
+    if len(neg_hits) > len(pos_hits): return "Pull Out", f"Negative hits: {', '.join(neg_hits[:2])}"
+    if len(pos_hits) > len(neg_hits): return "Invest", f"Positive hits: {', '.join(pos_hits[:2])}"
+    return "Hold", "Neutral signals."
 
-    if len(neg_hits) > len(pos_hits):
-        return "Pull Out", f"Negative signals ({', '.join(neg_hits[:2])}) outweigh positive ones."
-    elif len(pos_hits) > len(neg_hits):
-        return "Invest", f"Positive signals ({', '.join(pos_hits[:2])}) suggest growth."
-    else:
-        return "Hold", "Mixed or neutral signals detected."
-
-# --- SCRAPING HELPERS ---
 def _get_url(item):
     if isinstance(item, dict):
         if "link" in item: return item.get("link")
         content = item.get("content") or {}
-        if isinstance(content, dict):
-            for key in ("clickThroughUrl", "canonicalUrl"):
-                url_data = content.get(key)
-                if isinstance(url_data, dict): return url_data.get("url")
+        for key in ("clickThroughUrl", "canonicalUrl"):
+            u = content.get(key)
+            if isinstance(u, dict): return u.get("url")
     return None
 
-# --- MAIN EXECUTION ---
-seen_urls = set()
-if os.path.exists("seen_urls.txt"):
-    with open("seen_urls.txt", "r") as f:
-        seen_urls = set(f.read().splitlines())
+# --- MAIN ---
+if __name__ == "__main__":
+    seen_urls = get_seen_urls_from_blob()
+    all_new_articles = []
+    
+    session = requests.Session()
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
-all_new_articles = []
-print(f"Scraper Started: {datetime.now()}")
+    print(f"Scraper Started: {datetime.now()}")
 
-for company, ticker in TICKERS.items():
-    print(f"Fetching news for {company}...")
-    news_items = yf.Ticker(ticker).news
-
-    for item in news_items:
-        url = _get_url(item)
-        if not url or url in seen_urls:
-            continue
-
+    for company, ticker in TICKERS.items():
+        print(f"Checking {ticker}...")
         try:
-            # 1. Scraping
-            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
-            article = Article(r.url)
-            article.download()
-            article.parse()
-            
-            if not article.text.strip():
-                continue
+            news = yf.Ticker(ticker).news
+            for item in news:
+                url = _get_url(item)
+                if not url or url in seen_urls: continue
 
-            # 2. Heuristics
-            rec, reason = _recommendation_logic(article.title, article.text)
-            
-            # 3. Create Record
-            article_data = {
-                "company": company,
-                "ticker": ticker,
-                "topic": "news",
-                "title": article.title,
-                "text": article.text,
-                "url": r.url,
-                "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "recommendation": rec,
-                "reason": reason
-            }
-            all_new_articles.append(article_data)
-            seen_urls.add(r.url)
+                try:
+                    resp = session.get(url, headers=headers, timeout=10)
+                    if resp.status_code != 200: continue
+                    
+                    article = Article(url)
+                    article.set_html(resp.text)
+                    article.parse()
+                    
+                    if not article.text.strip(): continue
 
+                    rec, reason = _recommendation_logic(article.title, article.text)
+                    
+                    all_new_articles.append({
+                        "company": company, "ticker": ticker, "topic": "news",
+                        "title": article.title, "text": article.text, "url": url,
+                        "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "recommendation": rec, "reason": reason
+                    })
+                    seen_urls.add(url)
+                except: continue
         except Exception as e:
-            print(f"Skipping {url} due to error: {e}")
+            print(f"Error {ticker}: {e}")
 
-# --- DB INGESTION & FILE SAVING ---
-if all_new_articles:
-    # Save to JSON for history
-    with open("backend/data/pharma_news.json", "a+", encoding="utf-8") as f:
-        json.dump(all_new_articles, f, indent=4, ensure_ascii=False)
+    if all_new_articles:
+        # Step 1: Upload JSON batch to Blob
+        batch_name = f"news/batch_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
+        upload_news_to_blob(all_new_articles, batch_name)
 
-    # Save to JSONL for Ollama Training
-    with open("ollama_training_data.jsonl", "a", encoding="utf-8") as f:
-        for art in all_new_articles:
-            prompt = f"Company: {art['company']}\nTitle: {art['title']}\nArticle: {art['text'][:500]}...\nRecommendation:"
-            completion = f"{art['recommendation']}\nReason: {art['reason']}"
-            f.write(json.dumps({"prompt": prompt, "completion": completion}) + "\n")
-
-    # UPLOAD TO AZURE PGVECTOR
-    try:
-        conn = connect_db()
-        cur = conn.cursor()
-        for art in all_new_articles:
-            content_to_embed = f"{art['title']} {art['text'][:1000]}"
-            vector = get_embedding(content_to_embed)
-            
-            cur.execute("""
-                INSERT INTO financial_insights (company, ticker, topic, event_date, content, url, metadata, embedding)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            """, (
-                art['company'], art['ticker'], "news", art['date'], 
-                art['text'][:500], art['url'], 
-                Json({"rec": art['recommendation'], "reason": art['reason']}), 
-                vector
-            ))
-        conn.commit()
-        print(f"Successfully uploaded {len(all_new_articles)} articles to Azure.")
-    except Exception as e:
-        print(f"Database upload failed: {e}")
-    finally:
-        if 'conn' in locals(): conn.close()
-
-# Update seen URLs
-with open("seen_urls.txt", "w") as f:
-    f.write("\n".join(seen_urls))
-
-print(f"Scraper Finished: {datetime.now()}")
+        # Step 2: Sync seen URLs so we don't repeat
+        save_seen_urls_to_blob(seen_urls)
+    else:
+        print("No new news found to upload.")
+    
+    print("Scraper Finished.")
