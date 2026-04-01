@@ -1,14 +1,16 @@
 import os
-import json
 import pandas as pd
 import yfinance as yf
+import psycopg2
+from psycopg2.extras import Json
 from datetime import datetime
 from dotenv import load_dotenv
-from azure.storage.blob import BlobServiceClient, ContentSettings
+from sentence_transformers import SentenceTransformer
 
-# Load credentials
+# Load environment variables
 load_dotenv()
 
+# --- CONFIGURATION ---
 TICKERS = {
     "Johnson & Johnson": "JNJ",
     "Pfizer": "PFE",
@@ -18,83 +20,111 @@ TICKERS = {
     "AstraZeneca": "AZN"
 }
 
-def upload_json_to_blob(data_list, blob_name, local_path_to_delete):
-    """Connects to Blob Service, uploads data, then cleans up local file."""
-    try:
-        connect_str = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
-        container_name = os.getenv("AZURE_CONTAINER_NAME")
+# Load the local embedding model once at startup
+model = SentenceTransformer('all-MiniLM-L6-v2')
 
-        blob_service_client = BlobServiceClient.from_connection_string(connect_str)
-        blob_client = blob_service_client.get_blob_client(container=container_name, blob=blob_name)
+def get_embedding(text):
+    """Generates a 384-dimension vector."""
+    return model.encode(text).tolist()
 
-        json_data = json.dumps(data_list, indent=4, ensure_ascii=False)
+def connect_db():
+    return psycopg2.connect(
+        host=os.getenv("DB_HOST"),
+        database=os.getenv("DB_NAME"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASS"),
+        port=os.getenv("DB_PORT"),
+        sslmode="require"
+    )
 
-        print(f"Uploading to Blob Service: {blob_name}...")
-        
-        # 1. Upload
-        blob_client.upload_blob(
-            json_data, 
-            overwrite=True, 
-            content_settings=ContentSettings(content_type='application/json')
-        )
-        print("✅ Azure Blob Upload Successful.")
+def run_price_pipeline():
+    print(f"🚀 Price Pipeline Started: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    
+    rows = []
+    
+    for company, ticker in TICKERS.items():
+        try:
+            stock = yf.Ticker(ticker)
+            # Fetch 6 months of daily data for accurate MA calculation
+            hist = stock.history(period="6mo", interval="1d", auto_adjust=True)
 
-        # 2. Delete local file now that it's safe in the cloud
-        if os.path.exists(local_path_to_delete):
-            os.remove(local_path_to_delete)
-            print(f"🗑️ Deleted local file: {local_path_to_delete}")
+            if hist.empty or len(hist) < 2:
+                print(f"⚠️ No data for {ticker}")
+                continue
 
-    except Exception as e:
-        print(f"❌ Azure Blob Error (File not deleted): {e}")
+            close = hist["Close"]
+            latest_price = float(close.iloc[-1])
+            prev_price = float(close.iloc[-2])
+            
+            # Technical Analysis
+            ma20 = float(close.rolling(20).mean().iloc[-1]) if len(close) >= 20 else None
+            ma50 = float(close.rolling(50).mean().iloc[-1]) if len(close) >= 50 else None
+            
+            if ma20 and ma50:
+                signal = "BUY" if ma20 > ma50 else "SELL"
+                reason = f"MA20 ({round(ma20, 2)}) is {'above' if ma20 > ma50 else 'below'} MA50 ({round(ma50, 2)})"
+            else:
+                signal = "HOLD"
+                reason = "Insufficient data for MA crossover"
 
-# --- SCRAPE LOGIC ---
-rows = []
-print(f"Run started at: {datetime.now()}")
+            # Create the data record
+            # We use datetime.now() for the 'date' to track exactly when we scraped
+            run_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            
+            # This string is what the AI will "search" for later
+            content = f"Stock update for {company} ({ticker}): Price is {round(latest_price, 2)}. Signal is {signal}. {reason}."
+            
+            rows.append({
+                "company": company,
+                "ticker": ticker,
+                "topic": "price",
+                "event_date": run_time,
+                "content": content,
+                "metadata": {
+                    "current_price": round(latest_price, 4),
+                    "previous_close": round(prev_price, 4),
+                    "signal": signal,
+                    "ma20": round(ma20, 4) if ma20 else None,
+                    "ma50": round(ma50, 4) if ma50 else None
+                }
+            })
+            print(f"✅ Processed {ticker}: {signal}")
 
-for company, ticker in TICKERS.items():
-    try:
-        stock = yf.Ticker(ticker)
-        hist = stock.history(period="6mo", interval="1d", auto_adjust=True)
-        if hist.empty or len(hist) < 2: continue
+        except Exception as e:
+            print(f"❌ Error scraping {ticker}: {e}")
 
-        close = hist["Close"]
-        latest_close = float(close.iloc[-1])
-        previous_close = float(close.iloc[-2])
-        
-        # Technical Logic
-        ma20 = float(close.rolling(20).mean().iloc[-1]) if len(close) >= 20 else None
-        ma50 = float(close.rolling(50).mean().iloc[-1]) if len(close) >= 50 else None
-        
-        if ma20 and ma50:
-            signal = "BUY" if ma20 > ma50 else "SELL"
-        else:
-            signal = "HOLD"
+    # --- DATABASE UPLOAD ---
+    if rows:
+        try:
+            conn = connect_db()
+            cur = conn.cursor()
+            
+            for row in rows:
+                # Generate embedding for the descriptive content string
+                vector = get_embedding(row["content"])
+                
+                cur.execute("""
+                    INSERT INTO financial_insights (company, ticker, topic, event_date, content, url, metadata, embedding)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """, (
+                    row["company"],
+                    row["ticker"],
+                    row["topic"],
+                    row["event_date"],
+                    row["content"],
+                    "https://finance.yahoo.com", # Default URL for prices
+                    Json(row["metadata"]),
+                    vector
+                ))
+            
+            conn.commit()
+            print(f"🏆 Successfully pushed {len(rows)} price updates to Database.")
+            
+        except Exception as e:
+            print(f"❌ Database Error: {e}")
+        finally:
+            if 'cur' in locals(): cur.close()
+            if 'conn' in locals(): conn.close()
 
-        rows.append({
-            "company": company,
-            "ticker": ticker,
-            "topic": "price",
-            "date": hist.index[-1].strftime("%Y-%m-%d %H:%M:%S"),
-            "current_price": round(latest_close, 4),
-            "signal": signal,
-            "ma20": round(ma20, 4) if ma20 else None,
-            "ma50": round(ma50, 4) if ma50 else None
-        })
-    except Exception as e:
-        print(f"Error scraping {ticker}: {e}")
-
-# --- FINISH & UPLOAD ---
-if rows:
-    # 1. Save locally (for your 'backend/data/' folder)
-    local_path = "backend/data/koerslijst_latest.json"
-    os.makedirs(os.path.dirname(local_path), exist_ok=True)
-    with open(local_path, 'w', encoding='utf-8') as f:
-        json.dump(rows, f, indent=4, ensure_ascii=False)
-
-    # 2. Upload to Blob Service
-    # organize by folder 'prices/' and timestamp
-    folder = "prices"
-    filename = f"koerslijst_{datetime.now().strftime('%Y%m%d_%H%M')}.json"
-    upload_json_to_blob(rows, f"{folder}/{filename}", local_path)
-
-print(f"Processed {len(rows)} companies. End time: {datetime.now()}")
+if __name__ == "__main__":
+    run_price_pipeline()

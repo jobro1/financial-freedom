@@ -36,18 +36,15 @@ def main():
     start_all = datetime.now()
     print(f"🏁 Financial Freedom Pipeline Initiated")
 
-    # 1. Run Price Scraper
-    price_success = run_script(SCRAPER_DIR, "koerslijstscraper.py")
-
-    # 2. Run News Scraper
+    # 1. Run News Scraper
     news_success = run_script(SCRAPER_DIR, "nieuws_scraper.py")
 
-    # 3. Wait for Azure consistency
-    if price_success or news_success:
+    # 2. Wait for Azure consistency
+    if news_success:
         print("\n⏳ Waiting 5 seconds for Azure Blob Service to sync...")
         time.sleep(5)
 
-        # 4. Run Vectorizer
+        # 3. Run Vectorizer
         run_script(VECTORIZER_DIR, "vectorization.py")
     else:
         print("\n⚠️ Pipeline Halted: Scrapers failed to upload data.")
