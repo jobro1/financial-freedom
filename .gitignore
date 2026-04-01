@@ -33,3 +33,6 @@ data/
 # IDE files (VSCode / PyCharm)
 .vscode/
 .idea/
+
+# .env file
+backend/.env
