@@ -28,11 +28,11 @@ dist/
 Thumbs.db
 
 # CSV / scraped data (optional: if you don't want to track articles)
-pharma_news.csv
-seen_urls.txt
-koerslijst_history.csv
-koerslijst_latest.csv
+data/
 
 # IDE files (VSCode / PyCharm)
 .vscode/
 .idea/
+
+# .env file
+backend/.env
