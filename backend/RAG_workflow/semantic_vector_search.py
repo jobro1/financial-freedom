@@ -59,7 +59,41 @@ def get_source_key(row):
     return f"{row['topic']}_{row['id']}"
 
 
-def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, topics=None):
+def is_relevant_to_company(row, company, ticker):
+    content = (row.get("content") or "").lower()
+    company_lower = (company or "").lower()
+    ticker_lower = (ticker or "").lower()
+
+    return company_lower in content or ticker_lower in content
+
+
+def pick_best_unique(rows, amount, used_ids=None, used_sources=None):
+    if used_ids is None:
+        used_ids = set()
+    if used_sources is None:
+        used_sources = set()
+
+    selected = []
+
+    for row in rows:
+        source_key = get_source_key(row)
+
+        if row["id"] in used_ids:
+            continue
+        if source_key in used_sources:
+            continue
+
+        selected.append(row)
+        used_ids.add(row["id"])
+        used_sources.add(source_key)
+
+        if len(selected) >= amount:
+            break
+
+    return selected
+
+
+def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, ticker=None, topics=None):
     query_embedding = embed_query(query, model)
 
     filters = []
@@ -105,6 +139,9 @@ def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, topi
     finally:
         conn.close()
 
+    if company and ticker:
+        candidates = [row for row in candidates if is_relevant_to_company(row, company, ticker)]
+
     if not candidates:
         return {
             "results": [],
@@ -112,26 +149,32 @@ def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, topi
             "unique_source_count": 0
         }
 
-    selected = []
+    news_rows = [row for row in candidates if row["topic"] == "news"]
+    price_rows = [row for row in candidates if row["topic"] == "price"]
+    other_rows = [row for row in candidates if row["topic"] not in ("news", "price")]
+
+    used_ids = set()
     used_sources = set()
+    selected = []
 
-    for row in candidates:
-        source_key = get_source_key(row)
+    selected += pick_best_unique(price_rows, 1, used_ids, used_sources)
 
-        if source_key not in used_sources:
-            selected.append(row)
-            used_sources.add(source_key)
-
-        if len(selected) >= top_k:
-            break
+    selected += pick_best_unique(news_rows, 2, used_ids, used_sources)
 
     if len(selected) < top_k:
-        selected_ids = {row["id"] for row in selected}
+        selected += pick_best_unique(news_rows, top_k - len(selected), used_ids, used_sources)
 
+    if len(selected) < top_k:
+        selected += pick_best_unique(price_rows, top_k - len(selected), used_ids, used_sources)
+
+    if len(selected) < top_k:
+        selected += pick_best_unique(other_rows, top_k - len(selected), used_ids, used_sources)
+
+    if len(selected) < top_k:
         for row in candidates:
-            if row["id"] not in selected_ids:
+            if row["id"] not in used_ids:
                 selected.append(row)
-
+                used_ids.add(row["id"])
             if len(selected) >= top_k:
                 break
 
@@ -160,6 +203,7 @@ if __name__ == "__main__":
         top_k=3,
         candidate_pool=15,
         company=company,
+        ticker=ticker,
         topics=["news", "price"]
     )
 
