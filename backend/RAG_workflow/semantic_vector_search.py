@@ -1,31 +1,153 @@
+import os
+from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
 import psycopg2
+from psycopg2.extras import RealDictCursor
 
-conn = psycopg2.connect(
-    host="financialfreedomdbserver.postgres.database.azure.com",
-    database="postgres",
-    user="financialfreedomdbadmin",
-    password="8f56K;|Rr]nJ",
-    port=5432,
-    sslmode="require"
-)
+load_dotenv()
 
-cur = conn.cursor()
-cur.close()
-conn.close()
+def get_connection():
+    return psycopg2.connect(
+        host = os.getenv("DB_HOST"),
+        database = os.getenv("DB_NAME"),
+        user = os.getenv("DB_USER"),
+        password = os.getenv("DB_PASS"),
+        port = os.getenv("DB_PORT"),
+        sslmode = "require"
+    )
 
 
 def embed_query(query, model):
-    return model.encode(query)
+    return model.encode(query).tolist()
+
+
+def get_source_key(row):
+    """
+    Bepaalt wat als 'bron' telt.
+    - Gebruik URL als die bestaat
+    - Anders fallback op topic + id
+    Zo kunnen ook price-rows zonder URL toch uniek behandeld worden.
+    """
+    if row["url"] and str(row["url"]).strip():
+        return row["url"]
+    return f"{row['topic']}_{row['id']}"
+
+
+def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, topics=None):
+    query_embedding = embed_query(query, model)
+
+    filters = []
+    params = {
+        "query_embedding": query_embedding,
+        "candidate_pool": candidate_pool
+    }
+
+    if company:
+        filters.append("company = %(company)s")
+        params["company"] = company
+
+    if topics:
+        filters.append("topic = ANY(%(topics)s)")
+        params["topics"] = topics
+
+    where_clause = ""
+    if filters:
+        where_clause = "WHERE " + " AND ".join(filters)
+
+    sql = f"""
+        SELECT
+            id,
+            company,
+            ticker,
+            topic,
+            event_date,
+            content,
+            url,
+            metadata,
+            1 - (embedding <=> %(query_embedding)s::vector) AS similarity
+        FROM financial_insights
+        {where_clause}
+        ORDER BY embedding <=> %(query_embedding)s::vector
+        LIMIT %(candidate_pool)s;
+    """
+
+    conn = get_connection()
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(sql, params)
+            candidates = cur.fetchall()
+    finally:
+        conn.close()
+
+    if not candidates:
+        return {
+            "results": [],
+            "candidate_count": 0,
+            "unique_source_count": 0
+        }
+
+    selected = []
+    used_sources = set()
+
+    # Eerst unieke bronnen selecteren
+    for row in candidates:
+        source_key = get_source_key(row)
+
+        if source_key not in used_sources:
+            selected.append(row)
+            used_sources.add(source_key)
+
+        if len(selected) >= top_k:
+            break
+
+    # Als er nog geen top_k resultaten zijn, aanvullen met overige beste matches
+    if len(selected) < top_k:
+        selected_ids = {row["id"] for row in selected}
+
+        for row in candidates:
+            if row["id"] not in selected_ids:
+                selected.append(row)
+
+            if len(selected) >= top_k:
+                break
+
+    unique_source_count = len({get_source_key(r) for r in selected})
+
+    return {
+        "results": selected,
+        "candidate_count": len(candidates),
+        "unique_source_count": unique_source_count
+    }
 
 
 if __name__ == "__main__":
-    model = SentenceTransformer('all-MiniLM-L6-v2', device='cpu')
+    model = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
 
     query = "Moet ik investeren in Pfizer?"
-    emb_query = embed_query(query, model)
 
-    # Testprints:
-    # print("Lengte embedding:", len(emb_query))
-    # print("Eerste 5 waarden:", emb_query[:5])
-    # print("Type van de embedding:", type(emb_query))
+    search_output = semantic_search(
+        query=query,
+        model=model,
+        top_k=3,
+        candidate_pool=15,
+        company="Pfizer",
+        topics=["news", "price"]
+    )
+
+    results = search_output["results"]
+
+    print(f"Kandidaten opgehaald: {search_output['candidate_count']}")
+    print(f"Aantal resultaten: {len(results)}")
+    print(f"Aantal unieke bronnen: {search_output['unique_source_count']}")
+
+    for i, row in enumerate(results, start=1):
+        print(f"\nResultaat {i}")
+        print("ID:", row["id"])
+        print("Company:", row["company"])
+        print("Ticker:", row["ticker"])
+        print("Topic:", row["topic"])
+        print("Datum:", row["event_date"])
+        print("URL:", row["url"])
+        print("Similarity:", round(row["similarity"], 4))
+        print("Content:", row["content"])
+        print("Metadata:", row["metadata"])
