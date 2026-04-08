@@ -6,15 +6,47 @@ from psycopg2.extras import RealDictCursor
 
 load_dotenv()
 
+
 def get_connection():
     return psycopg2.connect(
-        host = os.getenv("DB_HOST"),
-        database = os.getenv("DB_NAME"),
-        user = os.getenv("DB_USER"),
-        password = os.getenv("DB_PASS"),
-        port = os.getenv("DB_PORT"),
-        sslmode = "require"
+        host=os.getenv("DB_HOST"),
+        database=os.getenv("DB_NAME"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASS"),
+        port=os.getenv("DB_PORT"),
+        sslmode="require"
     )
+
+
+COMPANY_MAP = {
+    "johnson & johnson": ("Johnson & Johnson", "JNJ"),
+    "jnj": ("Johnson & Johnson", "JNJ"),
+
+    "pfizer": ("Pfizer", "PFE"),
+    "pfe": ("Pfizer", "PFE"),
+
+    "novartis": ("Novartis", "NVS"),
+    "nvs": ("Novartis", "NVS"),
+
+    "roche": ("Roche", "RHHBY"),
+    "rhhby": ("Roche", "RHHBY"),
+
+    "merck": ("Merck", "MRK"),
+    "mrk": ("Merck", "MRK"),
+
+    "astrazeneca": ("AstraZeneca", "AZN"),
+    "azn": ("AstraZeneca", "AZN"),
+}
+
+
+def extract_company_and_ticker(query: str):
+    query_lower = query.lower()
+
+    for key in sorted(COMPANY_MAP.keys(), key=len, reverse=True):
+        if key in query_lower:
+            return COMPANY_MAP[key]
+
+    return None, None
 
 
 def embed_query(query, model):
@@ -22,12 +54,6 @@ def embed_query(query, model):
 
 
 def get_source_key(row):
-    """
-    Bepaalt wat als 'bron' telt.
-    - Gebruik URL als die bestaat
-    - Anders fallback op topic + id
-    Zo kunnen ook price-rows zonder URL toch uniek behandeld worden.
-    """
     if row["url"] and str(row["url"]).strip():
         return row["url"]
     return f"{row['topic']}_{row['id']}"
@@ -89,7 +115,6 @@ def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, topi
     selected = []
     used_sources = set()
 
-    # Eerst unieke bronnen selecteren
     for row in candidates:
         source_key = get_source_key(row)
 
@@ -100,7 +125,6 @@ def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, topi
         if len(selected) >= top_k:
             break
 
-    # Als er nog geen top_k resultaten zijn, aanvullen met overige beste matches
     if len(selected) < top_k:
         selected_ids = {row["id"] for row in selected}
 
@@ -125,18 +149,23 @@ if __name__ == "__main__":
 
     query = "Moet ik investeren in Pfizer?"
 
+    company, ticker = extract_company_and_ticker(query)
+
+    print("Herkend bedrijf:", company)
+    print("Herkende ticker:", ticker)
+
     search_output = semantic_search(
         query=query,
         model=model,
         top_k=3,
         candidate_pool=15,
-        company="Pfizer",
+        company=company,
         topics=["news", "price"]
     )
 
     results = search_output["results"]
 
-    print(f"Kandidaten opgehaald: {search_output['candidate_count']}")
+    print(f"\nKandidaten opgehaald: {search_output['candidate_count']}")
     print(f"Aantal resultaten: {len(results)}")
     print(f"Aantal unieke bronnen: {search_output['unique_source_count']}")
 
