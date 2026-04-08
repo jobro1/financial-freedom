@@ -1,0 +1,226 @@
+import os
+from dotenv import load_dotenv
+from sentence_transformers import SentenceTransformer
+import psycopg2
+from psycopg2.extras import RealDictCursor
+
+load_dotenv()
+
+
+def get_connection():
+    return psycopg2.connect(
+        host=os.getenv("DB_HOST"),
+        database=os.getenv("DB_NAME"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASS"),
+        port=os.getenv("DB_PORT"),
+        sslmode="require"
+    )
+
+
+COMPANY_MAP = {
+    "johnson & johnson": ("Johnson & Johnson", "JNJ"),
+    "jnj": ("Johnson & Johnson", "JNJ"),
+
+    "pfizer": ("Pfizer", "PFE"),
+    "pfe": ("Pfizer", "PFE"),
+
+    "novartis": ("Novartis", "NVS"),
+    "nvs": ("Novartis", "NVS"),
+
+    "roche": ("Roche", "RHHBY"),
+    "rhhby": ("Roche", "RHHBY"),
+
+    "merck": ("Merck", "MRK"),
+    "mrk": ("Merck", "MRK"),
+
+    "astrazeneca": ("AstraZeneca", "AZN"),
+    "azn": ("AstraZeneca", "AZN"),
+}
+
+
+def extract_company_and_ticker(query: str):
+    query_lower = query.lower()
+
+    for key in sorted(COMPANY_MAP.keys(), key=len, reverse=True):
+        if key in query_lower:
+            return COMPANY_MAP[key]
+
+    return None, None
+
+
+def embed_query(query, model):
+    return model.encode(query).tolist()
+
+
+def get_source_key(row):
+    if row["url"] and str(row["url"]).strip():
+        return row["url"]
+    return f"{row['topic']}_{row['id']}"
+
+
+def is_relevant_to_company(row, company, ticker):
+    content = (row.get("content") or "").lower()
+    company_lower = (company or "").lower()
+    ticker_lower = (ticker or "").lower()
+
+    return company_lower in content or ticker_lower in content
+
+
+def pick_best_unique(rows, amount, used_ids=None, used_sources=None):
+    if used_ids is None:
+        used_ids = set()
+    if used_sources is None:
+        used_sources = set()
+
+    selected = []
+
+    for row in rows:
+        source_key = get_source_key(row)
+
+        if row["id"] in used_ids:
+            continue
+        if source_key in used_sources:
+            continue
+
+        selected.append(row)
+        used_ids.add(row["id"])
+        used_sources.add(source_key)
+
+        if len(selected) >= amount:
+            break
+
+    return selected
+
+
+def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, ticker=None, topics=None):
+    query_embedding = embed_query(query, model)
+
+    filters = []
+    params = {
+        "query_embedding": query_embedding,
+        "candidate_pool": candidate_pool
+    }
+
+    if company:
+        filters.append("company = %(company)s")
+        params["company"] = company
+
+    if topics:
+        filters.append("topic = ANY(%(topics)s)")
+        params["topics"] = topics
+
+    where_clause = ""
+    if filters:
+        where_clause = "WHERE " + " AND ".join(filters)
+
+    sql = f"""
+        SELECT
+            id,
+            company,
+            ticker,
+            topic,
+            event_date,
+            content,
+            url,
+            metadata,
+            1 - (embedding <=> %(query_embedding)s::vector) AS similarity
+        FROM financial_insights
+        {where_clause}
+        ORDER BY embedding <=> %(query_embedding)s::vector
+        LIMIT %(candidate_pool)s;
+    """
+
+    conn = get_connection()
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute(sql, params)
+            candidates = cur.fetchall()
+    finally:
+        conn.close()
+
+    if company and ticker:
+        candidates = [row for row in candidates if is_relevant_to_company(row, company, ticker)]
+
+    if not candidates:
+        return {
+            "results": [],
+            "candidate_count": 0,
+            "unique_source_count": 0
+        }
+
+    news_rows = [row for row in candidates if row["topic"] == "news"]
+    price_rows = [row for row in candidates if row["topic"] == "price"]
+    other_rows = [row for row in candidates if row["topic"] not in ("news", "price")]
+
+    used_ids = set()
+    used_sources = set()
+    selected = []
+
+    selected += pick_best_unique(price_rows, 1, used_ids, used_sources)
+
+    selected += pick_best_unique(news_rows, 2, used_ids, used_sources)
+
+    if len(selected) < top_k:
+        selected += pick_best_unique(news_rows, top_k - len(selected), used_ids, used_sources)
+
+    if len(selected) < top_k:
+        selected += pick_best_unique(price_rows, top_k - len(selected), used_ids, used_sources)
+
+    if len(selected) < top_k:
+        selected += pick_best_unique(other_rows, top_k - len(selected), used_ids, used_sources)
+
+    if len(selected) < top_k:
+        for row in candidates:
+            if row["id"] not in used_ids:
+                selected.append(row)
+                used_ids.add(row["id"])
+            if len(selected) >= top_k:
+                break
+
+    unique_source_count = len({get_source_key(r) for r in selected})
+
+    return {
+        "results": selected,
+        "candidate_count": len(candidates),
+        "unique_source_count": unique_source_count
+    }
+
+
+if __name__ == "__main__":
+    model = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
+
+    query = "Moet ik investeren in Pfizer?"
+
+    company, ticker = extract_company_and_ticker(query)
+
+    print("Herkend bedrijf:", company)
+    print("Herkende ticker:", ticker)
+
+    search_output = semantic_search(
+        query=query,
+        model=model,
+        top_k=3,
+        candidate_pool=15,
+        company=company,
+        ticker=ticker,
+        topics=["news", "price"]
+    )
+
+    results = search_output["results"]
+
+    print(f"\nKandidaten opgehaald: {search_output['candidate_count']}")
+    print(f"Aantal resultaten: {len(results)}")
+    print(f"Aantal unieke bronnen: {search_output['unique_source_count']}")
+
+    for i, row in enumerate(results, start=1):
+        print(f"\nResultaat {i}")
+        print("ID:", row["id"])
+        print("Company:", row["company"])
+        print("Ticker:", row["ticker"])
+        print("Topic:", row["topic"])
+        print("Datum:", row["event_date"])
+        print("URL:", row["url"])
+        print("Similarity:", round(row["similarity"], 4))
+        print("Content:", row["content"])
+        print("Metadata:", row["metadata"])
