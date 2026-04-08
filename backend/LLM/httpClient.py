@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
 import LLM
-
+from RAG_workflow.RAG_workflow_main import run_rag
 app = FastAPI()
 
 
@@ -21,8 +21,12 @@ async def ping():
 
 @app.post("/chat")
 async def chat(request: ChatRequest):
-    # Call your function from LLM.py
-    result = LLM.chat_with_ollama(request.chat_id, request.message)
+    prompt, sources = run_rag(request.message)
 
-    # Return the dictionary (FastAPI converts this to JSON automatically)
-    return result
+    result = LLM.chat_with_ollama(request.chat_id, prompt)
+
+    return {
+        "chat_id": result["chat_id"],
+        "response": result["response"],
+        "sources": sources
+    }
