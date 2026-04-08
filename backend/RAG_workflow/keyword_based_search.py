@@ -174,7 +174,7 @@ def keyword_based_search(query, rows, top_k):
     return selected
 
 
-def main():
+if __name__ == "__main__":
     query = "Should I invest in Pfizer considering their revenue trends and dividend sustainability?"
     # query = "What are the general market trends?" # Query zonder bedrijven
     found_companies = extract_companies(query)
@@ -182,7 +182,6 @@ def main():
 
     if not rows:
         print("No data found in database.")
-        return
 
     results = keyword_based_search(query, rows, top_k=3)
 
@@ -195,7 +194,5 @@ def main():
         print(f"URL: {res['url']}")
         advies = res.get('metadata', {}).get('recommendation',
                                              'No recommendation')
-        print(f"Analist advice: {advies}")
+        print(f"Analyst advice: {advies}")
         print(f"Content: {res['content'][:200]}...")
-
-main()
