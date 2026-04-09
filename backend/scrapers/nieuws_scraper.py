@@ -71,6 +71,21 @@ def _get_url(item):
             if isinstance(u, dict): return u.get("url")
     return None
 
+def chunk_text(text, chunk_size=1000, chunk_overlap=200):
+    """
+    Splits text into smaller pieces with overlap.
+    chunk_size: approximate characters per chunk.
+    chunk_overlap: how many characters to repeat from the previous chunk.
+    """
+    chunks = []
+    start = 0
+    while start < len(text):
+        end = start + chunk_size
+        chunk = text[start:end]
+        chunks.append(chunk.strip())
+        start += (chunk_size - chunk_overlap)
+    return chunks
+
 # --- MAIN ---
 if __name__ == "__main__":
     seen_urls = get_seen_urls_from_blob()
@@ -101,11 +116,18 @@ if __name__ == "__main__":
 
                     rec, reason = _recommendation_logic(article.title, article.text)
                     
+                    text_chunks = chunk_text(article.text)
+
                     all_new_articles.append({
-                        "company": company, "ticker": ticker, "topic": "news",
-                        "title": article.title, "text": article.text, "url": url,
+                        "company": company,
+                        "ticker": ticker,
+                        "topic": "news",
+                        "title": article.title,
+                        "chunks": text_chunks,
+                        "url": url,
                         "date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                        "recommendation": rec, "reason": reason
+                        "recommendation": rec,
+                        "reason": reason
                     })
                     seen_urls.add(url)
                 except: continue
