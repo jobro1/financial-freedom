@@ -51,7 +51,7 @@ def run_price_pipeline():
             hist = stock.history(period="6mo", interval="1d", auto_adjust=True)
 
             if hist.empty or len(hist) < 2:
-                print(f"⚠️ No data for {ticker}")
+                print(f"No data for {ticker}")
                 continue
 
             close = hist["Close"]
@@ -94,7 +94,7 @@ def run_price_pipeline():
                 }
             })
 
-            print(f"✅ Processed {ticker}: {signal}")
+            print(f"Processed {ticker}: {signal}")
 
         except Exception as e:
             print(f"Error scraping {ticker}: {e}")
