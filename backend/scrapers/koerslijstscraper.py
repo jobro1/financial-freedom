@@ -6,10 +6,8 @@ from datetime import datetime
 from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
 
-# Load environment variables
 load_dotenv()
 
-# --- CONFIGURATION ---
 TICKERS = {
     "Johnson & Johnson": "JNJ",
     "Pfizer": "PFE",
@@ -19,7 +17,6 @@ TICKERS = {
     "AstraZeneca": "AZN"
 }
 
-# Load the local embedding model once at startup
 model = SentenceTransformer("all-MiniLM-L6-v2")
 
 
@@ -98,7 +95,6 @@ def run_price_pipeline():
         except Exception as e:
             print(f"Error scraping {ticker}: {e}")
 
-    # --- DATABASE UPLOAD ---
     if rows:
         try:
             conn = connect_db()
