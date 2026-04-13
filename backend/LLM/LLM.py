@@ -16,7 +16,6 @@ LLM = "gemma3:1b"
 chat_location = "./chats/"
 
 
-# 🔥 HYBRID CONTEXT (signals + korte content)
 def build_context_block(search_results):
     if not search_results:
         return "No context available."
@@ -92,8 +91,6 @@ CONTEXT:
 {context_block}
 """.strip()
 
-
-# 🔥 SIGNAL EXTRACTION
 def extract_signals(search_results):
     signals = {
         "recommendations": [],
@@ -112,7 +109,6 @@ def extract_signals(search_results):
     return signals
 
 
-# 🔥 DECISION ENGINE
 def determine_decision(signals):
     positive = 0
     negative = 0
@@ -182,7 +178,6 @@ def chat_with_ollama(chat_id, user_message):
             "Ik kon geen relevante informatie vinden in de database om deze vraag betrouwbaar te beantwoorden."
         )
     else:
-        # 🔥 DECISION DOOR BACKEND
         signals = extract_signals(search_results)
         decision = determine_decision(signals)
 
