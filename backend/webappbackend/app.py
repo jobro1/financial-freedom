@@ -1,37 +1,69 @@
-from flask import Flask, render_template, request
+from flask import Flask, render_template, request, jsonify
+import requests
+import os
 
-app = Flask(__name__)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+app = Flask(
+    __name__,
+    template_folder=os.path.join(BASE_DIR, "..", "..", "frontend", "pages"),
+    static_folder=os.path.join(BASE_DIR, "..", "..", "frontend", "styles")
+)
 
 chat_history = []
+current_chat_id = "null"
+API_URL = "http://127.0.0.1:8000/chat"
 
-@app.route("/", methods=["GET","POST"])
-def chat():
-    question = ""
-    answer = ""
 
-    # als gebruiker een vraag stuurt
-    if request.method == "POST":
-        question = request.form["question"]
-        answer = "Dit is een voorbeeld antwoord."
+@app.route("/", methods=["GET"])
+def index():
+    return render_template("UI_opzet.html", chat_history=chat_history)
 
-        chat_history.append({
-            "question": question,
-            "answer": answer,
-            "sources": ["Bron 1", "Bron 2"]
-        })
-        # Retrieval step voorbeeld
-        # retrieved_info = search_database(question) # Returnt bijvoorbeeld een directory of JSON [{'text': ..., 'source':...}]
 
-        # Vervolgens geeft RAG de vraag en context mee aan de LLM
-        # context = "\n".join([info['text'] for info in retrieved_info]) # alle retrieved text joinen en mooi formatten
-        # answer = call_llm(question, context) # Hier waarschijnlijk OLLama toevoegen
+@app.route("/ask", methods=["POST"])
+def ask():
+    global current_chat_id
 
-        # Bronnen verzamelen, ook nog meegeven aan de template uiteindelijk
-        # sources = [info['source'] for info in retrieved_info]
+    data = request.get_json()
+    question = data.get("question", "").strip()
 
-    return render_template(
-        "UI_opzet.html",
-        chat_history=chat_history,
-    )
+    if not question:
+        return jsonify({
+            "question": "",
+            "answer": "No question provided.",
+            "sources": []
+        }), 400
 
-app.run(debug=True)
+    try:
+        response = requests.post(
+            API_URL,
+            json={
+                "chat_id": current_chat_id,
+                "message": question
+            },
+            timeout=120
+        )
+        response.raise_for_status()
+        result = response.json()
+
+        current_chat_id = result.get("chat_id", current_chat_id)
+        answer = result.get("response", "No response received.")
+        sources = result.get("sources", [])
+
+    except requests.RequestException as e:
+        answer = f"Error while connecting to backend: {str(e)}"
+        sources = []
+
+    chat_item = {
+        "question": question,
+        "answer": answer,
+        "sources": sources
+    }
+
+    chat_history.append(chat_item)
+
+    return jsonify(chat_item)
+
+
+if __name__ == "__main__":
+    app.run(debug=True)
