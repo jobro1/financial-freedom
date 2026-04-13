@@ -5,7 +5,6 @@ import LLM
 app = FastAPI()
 
 
-# This defines the structure of the data Bruno/Postman will send
 class ChatRequest(BaseModel):
     chat_id: str
     message: str
@@ -21,8 +20,5 @@ async def ping():
 
 @app.post("/chat")
 async def chat(request: ChatRequest):
-    # Call your function from LLM.py
     result = LLM.chat_with_ollama(request.chat_id, request.message)
-
-    # Return the dictionary (FastAPI converts this to JSON automatically)
     return result

@@ -93,7 +93,18 @@ def pick_best_unique(rows, amount, used_ids=None, used_sources=None):
     return selected
 
 
-def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, ticker=None, topics=None):
+def semantic_search_candidates(
+    query,
+    model,
+    candidate_pool=15,
+    company=None,
+    ticker=None,
+    topics=None
+):
+    """
+    Haalt een ranked lijst van semantic candidates op uit de vector database.
+    Deze lijst wordt later gebruikt in hybrid retrieval.
+    """
     query_embedding = embed_query(query, model)
 
     filters = []
@@ -140,7 +151,30 @@ def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, tick
         conn.close()
 
     if company and ticker:
-        candidates = [row for row in candidates if is_relevant_to_company(row, company, ticker)]
+        candidates = [
+            row for row in candidates
+            if is_relevant_to_company(row, company, ticker)
+        ]
+
+    return candidates
+
+
+def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, ticker=None, topics=None):
+    """
+    Bestaande semantic search met business rules:
+    - voorkeur voor 1 price
+    - voorkeur voor 2 news
+    - minimaal top_k resultaten
+    - zo veel mogelijk unieke bronnen
+    """
+    candidates = semantic_search_candidates(
+        query=query,
+        model=model,
+        candidate_pool=candidate_pool,
+        company=company,
+        ticker=ticker,
+        topics=topics
+    )
 
     if not candidates:
         return {
@@ -158,7 +192,6 @@ def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, tick
     selected = []
 
     selected += pick_best_unique(price_rows, 1, used_ids, used_sources)
-
     selected += pick_best_unique(news_rows, 2, used_ids, used_sources)
 
     if len(selected) < top_k:
@@ -221,6 +254,6 @@ if __name__ == "__main__":
         print("Topic:", row["topic"])
         print("Datum:", row["event_date"])
         print("URL:", row["url"])
-        print("Similarity:", round(row["similarity"], 4))
+        print("Similarity:", round(row.get("similarity", 0), 4))
         print("Content:", row["content"])
         print("Metadata:", row["metadata"])
