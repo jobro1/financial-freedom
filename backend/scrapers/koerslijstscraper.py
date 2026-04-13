@@ -41,7 +41,7 @@ def connect_db():
 
 
 def run_price_pipeline():
-    print(f"🚀 Price Pipeline Started: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f"Price Pipeline Started: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
 
     rows = []
 
@@ -97,7 +97,7 @@ def run_price_pipeline():
             print(f"✅ Processed {ticker}: {signal}")
 
         except Exception as e:
-            print(f"❌ Error scraping {ticker}: {e}")
+            print(f"Error scraping {ticker}: {e}")
 
     # --- DATABASE UPLOAD ---
     if rows:
@@ -124,10 +124,10 @@ def run_price_pipeline():
                 ))
 
             conn.commit()
-            print(f"🏆 Successfully pushed {len(rows)} price updates to Database.")
+            print(f"Successfully pushed {len(rows)} price updates to Database.")
 
         except Exception as e:
-            print(f"❌ Database Error: {e}")
+            print(f"Database Error: {e}")
         finally:
             if "cur" in locals():
                 cur.close()
