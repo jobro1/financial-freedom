@@ -175,7 +175,7 @@ def chat_with_ollama(chat_id, user_message):
 
     if not search_results:
         assistant_message = (
-            "Ik kon geen relevante informatie vinden in de database om deze vraag betrouwbaar te beantwoorden."
+            "I could not find relevant information in the database to reliably answer this question."
         )
     else:
         signals = extract_signals(search_results)
