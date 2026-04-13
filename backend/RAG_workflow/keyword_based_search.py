@@ -1,4 +1,6 @@
 from pprint import pprint
+
+import nltk
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import os
@@ -9,9 +11,24 @@ from nltk.corpus import stopwords
 from dotenv import load_dotenv
 from semantic_vector_search import get_source_key
 
-
 load_dotenv()
 
+import nltk
+
+def ensure_nltk_resources():
+    resources = [
+        ("corpora/stopwords", "stopwords"),
+        ("tokenizers/punkt", "punkt"),
+        ("tokenizers/punkt_tab", "punkt_tab"),
+    ]
+
+    for resource_path, download_name in resources:
+        try:
+            nltk.data.find(resource_path)
+        except LookupError:
+            nltk.download(download_name)
+
+ensure_nltk_resources()
 
 COMPANY_MAP = {
     "johnson & johnson": ("Johnson & Johnson", "JNJ"),
@@ -47,10 +64,8 @@ def get_connection():
 
 def extract_companies(query):
     """
-    Deze functie checkt of er bedrijven uit de company map genoemd
-    worden in de query en slaat deze op in een lijst.
-    :param query: De query die is ingevoerd door de user in de UI.
-    :return: De gevonden bedrijven als lijst.
+    Checkt of bedrijven uit de company map in de query voorkomen.
+    Retourneert een lijst van gevonden (company, ticker) tuples.
     """
     found_entities = []
 
@@ -64,54 +79,64 @@ def extract_companies(query):
 
 def tokenize(text):
     """
-    Deze functie deelt de meegegeven tekst op in tokens. Stopwoorden
-    en tokens kleiner dan 2 karakters worden eruit gefilterd.
-    worden eruit gefilterd.
-    :param text: Tekst om te tokenizen.
-    :return: Lijst met de tokens.
+    Splitst tekst in tokens.
+    Stopwoorden en tokens kleiner dan 2 karakters worden gefilterd.
     """
     if not text:
         return []
-    text = text.lower().replace(',', '.')
-    text = re.sub(r'[^a-z0-9.]', ' ', text)
-    stop_words = set(stopwords.words('english'))
+
+    text = text.lower().replace(",", ".")
+    text = re.sub(r"[^a-z0-9.]", " ", text)
+    stop_words = set(stopwords.words("english"))
 
     tokens = word_tokenize(text)
-    filtered_tokens = [word for word in tokens if
-                       word not in stop_words and (len(word) > 1 or
-                                                   word.isdigit())]
+    filtered_tokens = [
+        word for word in tokens
+        if word not in stop_words and (len(word) > 1 or word.isdigit())
+    ]
     return filtered_tokens
 
 
 def get_content(found_companies):
     """
-    Deze functie filters rijen uit de vector database op bedrijf als
-    er in de query bedrijven werden genoemd. Als er geen bedrijven in de
-    query genoemd worden, wordt de meest recente algemene data opgehaald
-    (grootte van LIMIT).
-    :param found_companies: De lijst met gevonden bedrijven in de query.
-    Als er geen bedrijven in de query werden gevonden is deze leeg.
-    :return: Dictionary met opgehaalde rijen uit de database.
+    Haalt content uit de database.
+    - Als bedrijven zijn gevonden in de query: filter op ticker
+    - Anders: pak de meest recente algemene data
     """
     conn = get_connection()
 
     try:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             if found_companies:
-                tickers = [e[1] for e in found_companies]
+                tickers = [entity[1] for entity in found_companies]
                 sql = """
-                    SELECT id, company, ticker, topic, event_date, 
-                    content, url, metadata 
-                    FROM financial_insights 
+                    SELECT
+                        id,
+                        company,
+                        ticker,
+                        topic,
+                        event_date,
+                        content,
+                        url,
+                        metadata
+                    FROM financial_insights
                     WHERE ticker = ANY(%s)
                     ORDER BY event_date DESC
                 """
                 cur.execute(sql, (tickers,))
             else:
                 sql = """
-                    SELECT id, company, ticker, topic, event_date, content, url, metadata 
-                    FROM financial_insights 
-                    ORDER BY event_date DESC 
+                    SELECT
+                        id,
+                        company,
+                        ticker,
+                        topic,
+                        event_date,
+                        content,
+                        url,
+                        metadata
+                    FROM financial_insights
+                    ORDER BY event_date DESC
                     LIMIT 500
                 """
                 cur.execute(sql)
@@ -120,35 +145,45 @@ def get_content(found_companies):
     finally:
         conn.close()
 
-    # pprint(rows[:5])
     return rows
 
 
-def keyword_based_search(query, rows, top_k):
+def keyword_search_candidates(query, rows, candidate_pool=15):
     """
-    Zoekt de meest relevante bronnen op basis van keyword matches met
-    BM25 algoritme. Filtert dubbele resultaten en geeft de top_k unieke
-    resultaten terug (zo veel mogelijk uit verschillende bronnen).
-    :param query: De user query.
-    :param rows: Opgehaalde data uit de database.
-    :param top_k: Aantal resultaten om te tonen.
-    :return: De rijen met de hoogste BM25 score worden gereturnt.
+    Geeft een ranked lijst terug van BM25 candidates.
+    Deze lijst wordt later gebruikt in hybrid retrieval.
     """
-    corpus_texts = [row["content"] for row in rows]
+    if not rows:
+        return []
+
+    corpus_texts = [row["content"] or "" for row in rows]
     tokenized_corpus = [tokenize(doc) for doc in corpus_texts]
-    # pprint(tokenized_corpus[:5])
 
     bm25 = BM25Okapi(tokenized_corpus)
     tokenized_query = tokenize(query)
 
-    candidates = bm25.get_top_n(tokenized_query, rows, n=min(15, len(rows))) # minimaal 15, maar alles als je minder data hebt.
+    candidates = bm25.get_top_n(
+        tokenized_query,
+        rows,
+        n=min(candidate_pool, len(rows))
+    )
+
+    return candidates
+
+
+def keyword_based_search(query, rows, top_k):
+    """
+    Zoekt de meest relevante bronnen op basis van BM25 keyword matching.
+    Filtert dubbele resultaten en geeft top_k unieke resultaten terug.
+    """
+    candidates = keyword_search_candidates(query, rows, candidate_pool=15)
 
     used_ids = set()
     used_sources = set()
 
     selected = []
     for row in candidates:
-        source_key = get_source_key(row) # gebruik hier functie uit semantic_vector_search.py
+        source_key = get_source_key(row)
 
         if row["id"] in used_ids:
             continue
@@ -162,7 +197,6 @@ def keyword_based_search(query, rows, top_k):
         if len(selected) >= top_k:
             break
 
-    # Fallback: als we geen 3 unieke bronnen hebben, vul aan met wat er over is
     if len(selected) < top_k:
         for row in candidates:
             if row["id"] not in used_ids:
@@ -176,7 +210,8 @@ def keyword_based_search(query, rows, top_k):
 
 if __name__ == "__main__":
     query = "Should I invest in Pfizer considering their revenue trends and dividend sustainability?"
-    # query = "What are the general market trends?" # Query zonder bedrijven
+    # query = "What are the general market trends?"
+
     found_companies = extract_companies(query)
     rows = get_content(found_companies)
 
@@ -185,14 +220,14 @@ if __name__ == "__main__":
 
     results = keyword_based_search(query, rows, top_k=3)
 
-    print(f"\nDetected companies: {[c[0] for c in found_companies] if
-        found_companies else 'None'}")
+    detected_companies = [c[0] for c in found_companies] if found_companies else "None"
+    print(f"\nDetected companies: {detected_companies}")
     print(f"Found results ({len(results)}):")
+
     for i, res in enumerate(results, start=1):
         print(f"\nResult {i}:")
         print(f"Company: {res['company']} ({res['ticker']})")
         print(f"URL: {res['url']}")
-        advies = res.get('metadata', {}).get('recommendation',
-                                             'No recommendation')
+        advies = res.get("metadata", {}).get("recommendation", "No recommendation")
         print(f"Analyst advice: {advies}")
         print(f"Content: {res['content'][:200]}...")
