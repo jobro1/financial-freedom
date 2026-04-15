@@ -1,8 +1,19 @@
 import os
+import sys
 from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
 import psycopg2
 from psycopg2.extras import RealDictCursor
+
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+BACKEND_DIR = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
+
+if BACKEND_DIR not in sys.path:
+    sys.path.append(BACKEND_DIR)
+
+from utils.logger import setup_logger
+
+logger = setup_logger("mira.semantic")
 
 load_dotenv()
 
@@ -44,13 +55,26 @@ def extract_company_and_ticker(query: str):
 
     for key in sorted(COMPANY_MAP.keys(), key=len, reverse=True):
         if key in query_lower:
-            return COMPANY_MAP[key]
+            company, ticker = COMPANY_MAP[key]
+            logger.info(
+                f"Semantic entity extraction | query={query} | company={company} | ticker={ticker}"
+            )
+            return company, ticker
 
+    logger.info(
+        f"Semantic entity extraction | query={query} | company=None | ticker=None"
+    )
     return None, None
 
 
 def embed_query(query, model):
-    return model.encode(query).tolist()
+    embedding = model.encode(query).tolist()
+
+    logger.info(
+        f"Query embedded | query={query} | embedding_dimensions={len(embedding)}"
+    )
+
+    return embedding
 
 
 def get_source_key(row):
@@ -142,6 +166,10 @@ def semantic_search_candidates(
         LIMIT %(candidate_pool)s;
     """
 
+    logger.info(
+        f"Semantic DB query started | query={query} | company={company} | ticker={ticker} | topics={topics} | candidate_pool={candidate_pool}"
+    )
+
     conn = get_connection()
     try:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -150,11 +178,37 @@ def semantic_search_candidates(
     finally:
         conn.close()
 
+    logger.info(
+        f"Semantic DB query completed | raw_candidates={len(candidates)}"
+    )
+
     if company and ticker:
         candidates = [
             row for row in candidates
             if is_relevant_to_company(row, company, ticker)
         ]
+
+        logger.info(
+            f"Semantic company filtering completed | remaining_candidates={len(candidates)}"
+        )
+
+    if candidates:
+        logger.info(
+            f"Semantic candidates ready | remaining_candidates={len(candidates)} | best_similarity={candidates[0].get('similarity')}"
+        )
+
+        for idx, row in enumerate(candidates[:5], start=1):
+            logger.info(
+                f"Semantic candidate {idx} | "
+                f"id={row.get('id')} | "
+                f"company={row.get('company')} | "
+                f"ticker={row.get('ticker')} | "
+                f"topic={row.get('topic')} | "
+                f"similarity={row.get('similarity')} | "
+                f"url={row.get('url')}"
+            )
+    else:
+        logger.warning("Semantic candidates ready | no candidates available")
 
     return candidates
 
@@ -167,6 +221,10 @@ def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, tick
     - minimaal top_k resultaten
     - zo veel mogelijk unieke bronnen
     """
+    logger.info(
+        f"Semantic search started | query={query} | top_k={top_k} | candidate_pool={candidate_pool} | company={company} | ticker={ticker} | topics={topics}"
+    )
+
     candidates = semantic_search_candidates(
         query=query,
         model=model,
@@ -177,6 +235,9 @@ def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, tick
     )
 
     if not candidates:
+        logger.warning(
+            f"Semantic search returned no candidates | query={query}"
+        )
         return {
             "results": [],
             "candidate_count": 0,
@@ -212,6 +273,21 @@ def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, tick
                 break
 
     unique_source_count = len({get_source_key(r) for r in selected})
+
+    logger.info(
+        f"Semantic search completed | query={query} | candidate_count={len(candidates)} | selected_count={len(selected)} | unique_source_count={unique_source_count}"
+    )
+
+    for idx, row in enumerate(selected, start=1):
+        logger.info(
+            f"Semantic selected result {idx} | "
+            f"id={row.get('id')} | "
+            f"company={row.get('company')} | "
+            f"ticker={row.get('ticker')} | "
+            f"topic={row.get('topic')} | "
+            f"similarity={row.get('similarity')} | "
+            f"url={row.get('url')}"
+        )
 
     return {
         "results": selected,
