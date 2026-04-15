@@ -3,6 +3,7 @@ import uuid
 import os
 import sys
 import ollama
+import time
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
@@ -11,6 +12,9 @@ if BACKEND_DIR not in sys.path:
     sys.path.append(BACKEND_DIR)
 
 from RAG_workflow.hybrid_search_engine import hybrid_search
+from utils.logger import setup_logger
+
+logger = setup_logger("mira.llm")
 
 LLM = "gemma3:1b"
 chat_location = "./chats/"
@@ -186,6 +190,10 @@ def build_out_of_scope_response(chat_id, chat_history, storage_dir, user_message
         "Please ask a question about a company, stock, price trend, dividend, or financial news."
     )
 
+    logger.info(
+        f"Out of scope question | chat_id={chat_id} | message={user_message}"
+    )
+
     chat_history.append({"role": "user", "content": user_message})
     chat_history.append({"role": "assistant", "content": assistant_message})
 
@@ -207,11 +215,17 @@ def build_out_of_scope_response(chat_id, chat_history, storage_dir, user_message
 
 
 def chat_with_ollama(chat_id, user_message):
+    request_start = time.time()
+
     storage_dir = chat_location
     if not os.path.exists(storage_dir):
         os.makedirs(storage_dir)
 
     chat_id, chat_history = load_chat_history(storage_dir, chat_id)
+
+    logger.info(
+        f"Incoming chat request | chat_id={chat_id} | message={user_message}"
+    )
 
     if not is_financial_query(user_message):
         return build_out_of_scope_response(
@@ -220,6 +234,8 @@ def chat_with_ollama(chat_id, user_message):
             storage_dir=storage_dir,
             user_message=user_message
         )
+
+    logger.info(f"Question accepted for retrieval | chat_id={chat_id}")
 
     search_output = hybrid_search(
         query=user_message,
@@ -234,13 +250,43 @@ def chat_with_ollama(chat_id, user_message):
     system_prompt = build_system_prompt(context_block)
     decision = None
 
+    logger.info(
+        f"Retrieval completed | chat_id={chat_id} | "
+        f"company={search_output.get('company')} | "
+        f"ticker={search_output.get('ticker')} | "
+        f"semantic_count={search_output.get('semantic_count')} | "
+        f"keyword_count={search_output.get('keyword_count')} | "
+        f"unique_source_count={search_output.get('unique_source_count')} | "
+        f"selected_results={len(search_results)}"
+    )
+
+    for idx, row in enumerate(search_results, start=1):
+        logger.info(
+            f"Retrieved chunk {idx} | chat_id={chat_id} | "
+            f"id={row.get('id')} | company={row.get('company')} | "
+            f"ticker={row.get('ticker')} | topic={row.get('topic')} | "
+            f"similarity={row.get('similarity')} | url={row.get('url')}"
+        )
+
+    logger.info(
+        f"Context added to prompt | chat_id={chat_id} | "
+        f"context_blocks={len(search_results)} | context_length={len(context_block)}"
+    )
+
     if not search_results:
         assistant_message = (
             "I could not find relevant information in the database to reliably answer this question."
         )
+        logger.warning(f"No search results found | chat_id={chat_id}")
     else:
         signals = extract_signals(search_results)
         decision = determine_decision(signals)
+
+        logger.info(
+            f"Decision determined | chat_id={chat_id} | decision={decision} | "
+            f"recommendations={signals.get('recommendations')} | "
+            f"price_signal={signals.get('price_signal')}"
+        )
 
         messages_for_model = [
             {"role": "system", "content": system_prompt}
@@ -281,18 +327,33 @@ Final advice:
         })
 
         try:
+            logger.info(f"Calling Ollama | chat_id={chat_id} | model={LLM}")
             assistant_message = call_ollama(messages_for_model)
             assistant_message = assistant_message.strip()
 
             if "Final advice:" not in assistant_message:
                 assistant_message += f"\n\nFinal advice:\n{decision}"
+
+            logger.info(
+                f"Ollama response generated | chat_id={chat_id} | response_length={len(assistant_message)}"
+            )
         except Exception as e:
+            logger.exception(
+                f"Ollama error | chat_id={chat_id} | error={str(e)}"
+            )
             assistant_message = f"Ollama fout: {str(e)}"
 
     chat_history.append({"role": "user", "content": user_message})
     chat_history.append({"role": "assistant", "content": assistant_message})
 
     save_chat_history(storage_dir, chat_id, chat_history)
+
+    total_duration = round(time.time() - request_start, 2)
+
+    logger.info(
+        f"Chat completed | chat_id={chat_id} | total_duration_seconds={total_duration} | "
+        f"sources_count={len(sources)}"
+    )
 
     return {
         "chat_id": chat_id,

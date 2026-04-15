@@ -2,12 +2,23 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 import os
 import re
+import sys
 import nltk
 from nltk.tokenize import word_tokenize
 from rank_bm25 import BM25Okapi
 from nltk.corpus import stopwords
 from dotenv import load_dotenv
 from semantic_vector_search import get_source_key
+
+CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+BACKEND_DIR = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
+
+if BACKEND_DIR not in sys.path:
+    sys.path.append(BACKEND_DIR)
+
+from utils.logger import setup_logger
+
+logger = setup_logger("mira.keyword")
 
 load_dotenv()
 
@@ -24,6 +35,7 @@ def ensure_nltk_resources():
             nltk.data.find(resource_path)
         except LookupError:
             nltk.download(download_name)
+
 
 ensure_nltk_resources()
 
@@ -70,6 +82,10 @@ def extract_companies(query):
         if key in query.lower():
             if (company, ticker) not in found_entities:
                 found_entities.append((company, ticker))
+
+    logger.info(
+        f"Keyword entity extraction | query={query} | found_companies={found_entities}"
+    )
 
     return found_entities
 
@@ -139,6 +155,10 @@ def get_content(found_companies):
                 cur.execute(sql)
 
             rows = cur.fetchall()
+
+            logger.info(
+                f"Keyword DB content loaded | found_companies={found_companies} | rows_count={len(rows)}"
+            )
     finally:
         conn.close()
 
@@ -151,6 +171,7 @@ def keyword_search_candidates(query, rows, candidate_pool=15):
     Deze lijst wordt later gebruikt in hybrid retrieval.
     """
     if not rows:
+        logger.warning(f"Keyword search received no rows | query={query}")
         return []
 
     corpus_texts = [row["content"] or "" for row in rows]
@@ -165,6 +186,20 @@ def keyword_search_candidates(query, rows, candidate_pool=15):
         n=min(candidate_pool, len(rows))
     )
 
+    logger.info(
+        f"BM25 candidates selected | query={query} | candidate_count={len(candidates)}"
+    )
+
+    for idx, row in enumerate(candidates[:5], start=1):
+        logger.info(
+            f"BM25 candidate {idx} | "
+            f"id={row.get('id')} | "
+            f"company={row.get('company')} | "
+            f"ticker={row.get('ticker')} | "
+            f"topic={row.get('topic')} | "
+            f"url={row.get('url')}"
+        )
+
     return candidates
 
 
@@ -173,6 +208,10 @@ def keyword_based_search(query, rows, top_k):
     Zoekt de meest relevante bronnen op basis van BM25 keyword matching.
     Filtert dubbele resultaten en geeft top_k unieke resultaten terug.
     """
+    logger.info(
+        f"Keyword based search started | query={query} | input_rows={len(rows)} | top_k={top_k}"
+    )
+
     candidates = keyword_search_candidates(query, rows, candidate_pool=15)
 
     used_ids = set()
@@ -201,6 +240,20 @@ def keyword_based_search(query, rows, top_k):
                 used_ids.add(row["id"])
             if len(selected) >= top_k:
                 break
+
+    logger.info(
+        f"Keyword based search completed | query={query} | selected_count={len(selected)}"
+    )
+
+    for idx, row in enumerate(selected, start=1):
+        logger.info(
+            f"Keyword selected result {idx} | "
+            f"id={row.get('id')} | "
+            f"company={row.get('company')} | "
+            f"ticker={row.get('ticker')} | "
+            f"topic={row.get('topic')} | "
+            f"url={row.get('url')}"
+        )
 
     return selected
 
