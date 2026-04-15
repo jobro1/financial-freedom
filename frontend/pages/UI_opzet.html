@@ -1,49 +1,149 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>MIRA</title>
-    <link rel="stylesheet" type="text/css" href="../styles/style.css" >
+    <link rel="stylesheet" type="text/css" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-    <div>
+    <div class="app-wrapper">
         <h2>MIRA</h2>
+
         <div id="container">
             <div id="chatbox">
                 <div id="messages">
-                {% for chat in chat_history %}
-                <p><b>User:</b> {{ chat.question }}</p>
-                <p><b>Bot:</b> {{ chat.answer }}</p>
-                {% endfor %}
+                    {% for chat in chat_history %}
+                        <div class="user-message">{{ chat.question }}</div>
+                        <div class="bot-message">{{ chat.answer }}</div>
+                    {% endfor %}
                 </div>
 
-                <form method="POST" id="input-container">
-                    <input type="text" name="question" id="chat-input" placeholder="Typ je vraag...">
+                <form id="input-container">
+                    <input
+                        type="text"
+                        name="question"
+                        id="chat-input"
+                        placeholder="Type your question..."
+                        required
+                    >
                     <button type="submit" id="chat-button">Send</button>
                 </form>
-                </div>
+            </div>
 
             <div id="sources">
-            <b>Sources</b>
-            {% if chat_history %}
-                {% set last_chat = chat_history[-1] %}
-                {% if last_chat.sources %}
-                <ul>
-                    {% for src in last_chat.sources %}
-                    <li>{{ src }}</li>
-                    {% endfor %}
-                </ul>
-                {% endif %}
-                {% endif %}
+                <b>Sources</b>
+                <div id="sources-content">
+                    {% if chat_history %}
+                        {% set last_chat = chat_history[-1] %}
+                        {% if last_chat.sources %}
+                            <ul>
+                                {% for src in last_chat.sources %}
+                                    <li>
+                                        <b>{{ src.company or 'Unknown company' }}</b><br>
+                                        {{ src.event_date or '' }}
+                                        {% if src.url %}
+                                            <br>
+                                            <a href="{{ src.url }}" target="_blank">{{ src.url }}</a>
+                                        {% endif %}
+                                    </li>
+                                {% endfor %}
+                            </ul>
+                        {% else %}
+                            <p>No sources yet.</p>
+                        {% endif %}
+                    {% else %}
+                        <p>No sources yet.</p>
+                    {% endif %}
+                </div>
             </div>
         </div>
     </div>
 
+    <script>
+        const form = document.getElementById("input-container");
+        const input = document.getElementById("chat-input");
+        const messages = document.getElementById("messages");
+        const sourcesContent = document.getElementById("sources-content");
+
+        function scrollToBottom() {
+            messages.scrollTop = messages.scrollHeight;
+        }
+
+        form.addEventListener("submit", async function(event) {
+            event.preventDefault();
+
+            const question = input.value.trim();
+            if (!question) return;
+
+            const userDiv = document.createElement("div");
+            userDiv.className = "user-message";
+            userDiv.textContent = question;
+            messages.appendChild(userDiv);
+
+            input.value = "";
+            scrollToBottom();
+
+            const loadingDiv = document.createElement("div");
+            loadingDiv.className = "bot-message loading";
+            loadingDiv.innerHTML = `<span></span><span></span><span></span>`;
+            messages.appendChild(loadingDiv);
+
+            scrollToBottom();
+
+            try {
+                const response = await fetch("/ask", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({ question: question })
+                });
+
+                const data = await response.json();
+
+                loadingDiv.remove();
+
+                const botDiv = document.createElement("div");
+                botDiv.className = "bot-message";
+                botDiv.textContent = data.answer;
+                messages.appendChild(botDiv);
+
+                if (data.sources && data.sources.length > 0) {
+                    let html = "<ul>";
+                    for (const src of data.sources) {
+                        html += `
+                            <li>
+                                <b>${src.company ?? "Unknown company"}</b><br>
+                                ${src.event_date ?? ""}
+                                ${
+                                    src.url
+                                        ? `<br><a href="${src.url}" target="_blank">${src.url}</a>`
+                                        : ""
+                                }
+                            </li>
+                        `;
+                    }
+                    html += "</ul>";
+                    sourcesContent.innerHTML = html;
+                } else {
+                    sourcesContent.innerHTML = "<p>No sources found.</p>";
+                }
+
+                scrollToBottom();
+            } catch (error) {
+                loadingDiv.remove();
+
+                const errorDiv = document.createElement("div");
+                errorDiv.className = "bot-message";
+                errorDiv.textContent = "Something went wrong while generating the answer.";
+                messages.appendChild(errorDiv);
+
+                scrollToBottom();
+            }
+        });
+
+        scrollToBottom();
+    </script>
 </body>
-
-<script>
-    var messages = document.getElementById("messages");
-    messages.scrollTop = messages.scrollHeight;
-</script>
-
 </html>
-

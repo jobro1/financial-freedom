@@ -1,10 +1,8 @@
-from pprint import pprint
-
-import nltk
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import os
 import re
+import nltk
 from nltk.tokenize import word_tokenize
 from rank_bm25 import BM25Okapi
 from nltk.corpus import stopwords
@@ -13,7 +11,6 @@ from semantic_vector_search import get_source_key
 
 load_dotenv()
 
-import nltk
 
 def ensure_nltk_resources():
     resources = [
