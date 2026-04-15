@@ -1,23 +1,72 @@
 @echo off
-title Start backend services
-echo Starting backend services...
+title Start MIRA Backend
+echo ================================
+echo Starting MIRA environment...
+echo ================================
 
-REM Start FastAPI (achtergrond)
+REM Ga naar root van project
+cd /d "%~dp0"
+
+REM =========================
+REM Kill processen op poorten
+REM =========================
+echo Checking ports...
+
+echo Killing processes on port 8000...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr :8000') do (
+    taskkill /F /PID %%a >nul 2>&1
+)
+
+echo Killing processes on port 5000...
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr :5000') do (
+    taskkill /F /PID %%a >nul 2>&1
+)
+
+REM =========================
+REM Virtual environment setup
+REM =========================
+if not exist ".venv" (
+    echo Creating virtual environment...
+    python -m venv .venv
+)
+
+call .venv\Scripts\activate
+
+echo Installing dependencies...
+pip install -r requirements.txt
+
+REM =========================
+REM Start FastAPI
+REM =========================
+echo Starting FastAPI...
 cd /d "%~dp0backend\LLM"
 start /b python main.py
 
-REM Even wachten tot FastAPI draait
-timeout /t 2 >nul
+echo Waiting for FastAPI to start...
 
-REM Start Flask frontend
+:wait_fastapi
+netstat -an | find ":8000" >nul
+if errorlevel 1 (
+    timeout /t 1 >nul
+    goto wait_fastapi
+)
+
+echo FastAPI is running!
+
+REM =========================
+REM Start Flask
+REM =========================
+echo Starting Flask frontend...
 cd /d "%~dp0backend\webappbackend"
 start /b python app.py
 
-REM Wachten tot Flask is opgestart
-timeout /t 3 >nul
-
-REM Open website in browser
+REM =========================
+REM Open browser
+REM =========================
+echo Opening browser...
 start http://127.0.0.1:5000
 
-echo All services started and website opened!
+echo ================================
+echo All services started!
+echo ================================
 pause
