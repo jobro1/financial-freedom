@@ -68,13 +68,49 @@ def extract_company_and_ticker(query: str):
 
 
 def embed_query(query, model):
-    embedding = model.encode(query).tolist()
+    import time
+
+    query_text = query or ""
+    query_preview = query_text[:100].replace("\n", " ")
+    model_name = getattr(model, "_model_card_vars", {}).get("model_id", "unknown_model")
+    device = str(getattr(model, "device", "unknown_device"))
 
     logger.info(
-        f"Query embedded | query={query} | embedding_dimensions={len(embedding)}"
+        f"Embedding started | query_preview={query_preview} | "
+        f"query_length={len(query_text)} | model={model_name} | device={device}"
     )
 
-    return embedding
+    try:
+        start_time = time.time()
+
+        embedding = model.encode(query_text).tolist()
+
+        duration = round(time.time() - start_time, 3)
+        dims = len(embedding)
+
+        logger.info(
+            f"Embedding completed | query_preview={query_preview} | "
+            f"embedding_dimensions={dims} | duration_seconds={duration}"
+        )
+
+        if embedding:
+            logger.info(
+                f"Embedding stats | query_preview={query_preview} | "
+                f"min_value={min(embedding):.6f} | max_value={max(embedding):.6f} | "
+                f"sample_values={embedding[:5]}"
+            )
+        else:
+            logger.warning(
+                f"Embedding completed but empty | query_preview={query_preview}"
+            )
+
+        return embedding
+
+    except Exception as e:
+        logger.exception(
+            f"Embedding failed | query_preview={query_preview} | error={str(e)}"
+        )
+        raise
 
 
 def get_source_key(row):
