@@ -33,7 +33,6 @@ if not exist ".venv" (
 call .venv\Scripts\activate
 
 echo Installing dependencies...
-pip install --upgrade pip >nul
 pip install -r requirements.txt >nul
 
 REM =========================
