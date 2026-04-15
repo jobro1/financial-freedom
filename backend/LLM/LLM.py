@@ -16,6 +16,26 @@ LLM = "gemma3:1b"
 chat_location = "./chats/"
 
 
+def is_financial_query(query: str) -> bool:
+    query_lower = query.lower()
+
+    finance_keywords = [
+        "invest", "investment", "stock", "stocks", "share", "shares",
+        "price", "market", "dividend", "revenue", "earnings", "profit",
+        "loss", "news", "financial", "company", "ticker", "buy", "sell",
+        "hold", "trend", "valuation", "performance",
+
+        "pfizer", "pfe",
+        "johnson & johnson", "johnson", "jnj",
+        "novartis", "nvs",
+        "roche", "rhhby",
+        "merck", "mrk",
+        "astrazeneca", "azn"
+    ]
+
+    return any(keyword in query_lower for keyword in finance_keywords)
+
+
 def build_context_block(search_results):
     if not search_results:
         return "No context available."
@@ -24,7 +44,7 @@ def build_context_block(search_results):
 
     for row in search_results:
         metadata = row.get("metadata") or {}
-        content = (row.get("content") or "")[:300]  # truncate
+        content = (row.get("content") or "")[:300]
 
         context_parts.append(f"""
 Source:
@@ -67,11 +87,13 @@ You are a financial decision assistant.
 STRICT RULES:
 - Use ONLY the provided context.
 - Do NOT add external knowledge.
-- Do NOT invent financial metrics (no P/E, revenue, etc).
+- Do NOT invent financial metrics (no P/E, revenue, etc.).
 - Use signals as primary reasoning.
 - Use content ONLY as supporting context.
+- If the question is not financial or not supported by the retrieved context, say that the question is outside the scope of this application.
+- Never give an investment recommendation unless the context clearly supports it.
 
-If you mention concepts like P/E, revenue, pipeline or valuation, the answer is incorrect.
+If you mention concepts like P/E, revenue, pipeline or valuation without them appearing in the context, the answer is incorrect.
 
 OUTPUT FORMAT:
 
@@ -90,6 +112,7 @@ Final advice:
 CONTEXT:
 {context_block}
 """.strip()
+
 
 def extract_signals(search_results):
     signals = {
@@ -114,13 +137,16 @@ def determine_decision(signals):
     negative = 0
 
     for rec in signals["recommendations"]:
-        if rec.lower() in ["invest", "buy"]:
+        rec_lower = rec.lower()
+        if rec_lower in ["invest", "buy"]:
             positive += 1
-        elif rec.lower() in ["sell"]:
+        elif rec_lower in ["sell", "avoid"]:
             negative += 1
 
     if signals["price_signal"] == "BUY":
         positive += 1
+    elif signals["price_signal"] == "SELL":
+        negative += 1
 
     if positive > negative:
         return "Invest"
@@ -154,12 +180,46 @@ def call_ollama(messages_for_model):
     return response["message"]["content"]
 
 
+def build_out_of_scope_response(chat_id, chat_history, storage_dir, user_message):
+    assistant_message = (
+        "This question is outside the scope of this application. "
+        "Please ask a question about a company, stock, price trend, dividend, or financial news."
+    )
+
+    chat_history.append({"role": "user", "content": user_message})
+    chat_history.append({"role": "assistant", "content": assistant_message})
+
+    save_chat_history(storage_dir, chat_id, chat_history)
+
+    return {
+        "chat_id": chat_id,
+        "response": assistant_message,
+        "sources": [],
+        "retrieval": {
+            "company": None,
+            "ticker": None,
+            "semantic_count": 0,
+            "keyword_count": 0,
+            "unique_source_count": 0,
+            "decision": None
+        }
+    }
+
+
 def chat_with_ollama(chat_id, user_message):
     storage_dir = chat_location
     if not os.path.exists(storage_dir):
         os.makedirs(storage_dir)
 
     chat_id, chat_history = load_chat_history(storage_dir, chat_id)
+
+    if not is_financial_query(user_message):
+        return build_out_of_scope_response(
+            chat_id=chat_id,
+            chat_history=chat_history,
+            storage_dir=storage_dir,
+            user_message=user_message
+        )
 
     search_output = hybrid_search(
         query=user_message,
@@ -172,6 +232,7 @@ def chat_with_ollama(chat_id, user_message):
     context_block = build_context_block(search_results)
     sources = build_sources(search_results)
     system_prompt = build_system_prompt(context_block)
+    decision = None
 
     if not search_results:
         assistant_message = (
@@ -198,6 +259,7 @@ Instructions:
 - Use signals as primary reasoning
 - Use content summaries only as support
 - Do NOT introduce new financial concepts
+- If the context is not clearly relevant to the user question, say the question is outside scope
 
 Question:
 {user_message}
@@ -207,6 +269,12 @@ Structure:
 Conclusion:
 Explain the decision clearly.
 
+Positive signals:
+- Only include these if present in the context
+
+Negative signals or risks:
+- Only include these if present in the context
+
 Final advice:
 {decision}
 """
@@ -214,6 +282,10 @@ Final advice:
 
         try:
             assistant_message = call_ollama(messages_for_model)
+            assistant_message = assistant_message.strip()
+
+            if "Final advice:" not in assistant_message:
+                assistant_message += f"\n\nFinal advice:\n{decision}"
         except Exception as e:
             assistant_message = f"Ollama fout: {str(e)}"
 
