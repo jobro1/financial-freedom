@@ -33,7 +33,7 @@ if not exist ".venv" (
 call .venv\Scripts\activate
 
 echo Installing dependencies...
-pip install -r requirements.txt >nul
+pip install -r requirements.txt
 
 REM =========================
 REM Start FastAPI
