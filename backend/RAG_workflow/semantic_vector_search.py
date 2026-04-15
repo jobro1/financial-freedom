@@ -297,7 +297,7 @@ def semantic_search(query, model, top_k=3, candidate_pool=15, company=None, tick
 
 
 if __name__ == "__main__":
-    model = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
+    model = SentenceTransformer(os.getenv("EMBEDDING_MODEL"), device="cpu")
 
     query = "Moet ik investeren in Pfizer?"
 
