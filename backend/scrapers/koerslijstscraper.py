@@ -17,7 +17,7 @@ TICKERS = {
     "AstraZeneca": "AZN"
 }
 
-model = SentenceTransformer("all-MiniLM-L6-v2")
+model = SentenceTransformer(os.getenv("EMBEDDING_MODEL"))
 
 
 def get_embedding(text):
