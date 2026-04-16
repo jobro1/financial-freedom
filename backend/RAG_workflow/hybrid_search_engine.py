@@ -1,6 +1,7 @@
 import os
 import sys
 from sentence_transformers import SentenceTransformer
+from datetime import datetime
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
@@ -19,6 +20,17 @@ logger = setup_logger("mira.hybrid")
 
 model = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
 
+def parse_event_date(value):
+    if value is None:
+        return datetime.min
+
+    if isinstance(value, datetime):
+        return value
+
+    try:
+        return datetime.fromisoformat(str(value))
+    except Exception:
+        return datetime.min
 
 def reciprocal_rank_fusion(rankings, k=60):
     """
@@ -45,7 +57,7 @@ def reciprocal_rank_fusion(rankings, k=60):
 def pick_hybrid_balanced_results(ranked_rows, top_k):
     """
     Past business rules toe op de gefuseerde ranking:
-    - voorkeur voor 1 price
+    - prijsrow = altijd nieuwste price row
     - voorkeur voor 2 news
     - aanvullen met overige resultaten indien nodig
     - zo veel mogelijk unieke bronnen
@@ -54,11 +66,19 @@ def pick_hybrid_balanced_results(ranked_rows, top_k):
     price_rows = [row for row in ranked_rows if row["topic"] == "price"]
     other_rows = [row for row in ranked_rows if row["topic"] not in ("news", "price")]
 
+    # BELANGRIJK: forceer nieuwste price row
+    price_rows = sorted(
+        price_rows,
+        key=lambda row: parse_event_date(row.get("event_date")),
+        reverse=True
+    )
+
     used_ids = set()
     used_sources = set()
     selected = []
 
     selected += svs.pick_best_unique(price_rows, 1, used_ids, used_sources)
+
     selected += svs.pick_best_unique(news_rows, 2, used_ids, used_sources)
 
     if len(selected) < top_k:
