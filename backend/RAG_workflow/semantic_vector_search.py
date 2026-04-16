@@ -163,7 +163,6 @@ def semantic_search_candidates(
 ):
     """
     Haalt een ranked lijst van semantic candidates op uit de vector database.
-    Deze lijst wordt later gebruikt in hybrid retrieval.
     """
     query_embedding = embed_query(query, model)
 
@@ -173,7 +172,10 @@ def semantic_search_candidates(
         "candidate_pool": candidate_pool
     }
 
-    if company:
+    if ticker:
+        filters.append("ticker = %(ticker)s")
+        params["ticker"] = ticker
+    elif company:
         filters.append("company = %(company)s")
         params["company"] = company
 
@@ -218,15 +220,15 @@ def semantic_search_candidates(
         f"Semantic DB query completed | raw_candidates={len(candidates)}"
     )
 
-    if company and ticker:
-        candidates = [
-            row for row in candidates
-            if is_relevant_to_company(row, company, ticker)
-        ]
+    # Extra zekerheid op row-niveau
+    if ticker:
+        candidates = [row for row in candidates if row.get("ticker") == ticker]
+    elif company:
+        candidates = [row for row in candidates if row.get("company") == company]
 
-        logger.info(
-            f"Semantic company filtering completed | remaining_candidates={len(candidates)}"
-        )
+    logger.info(
+        f"Semantic entity filtering completed | remaining_candidates={len(candidates)}"
+    )
 
     if candidates:
         logger.info(

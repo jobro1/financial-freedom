@@ -99,14 +99,6 @@ def pick_hybrid_balanced_results(ranked_rows, top_k):
 def hybrid_search(query, top_k=3, candidate_pool=15, topics=None):
     """
     Combineert semantic search en BM25 keyword search via RRF.
-
-    Stappen:
-    1. Detecteer bedrijf/ticker
-    2. Haal semantic candidates op
-    3. Haal BM25 candidates op
-    4. Fuse rankings met RRF
-    5. Sorteer op fused score
-    6. Pas dedup/topic balancing toe
     """
     logger.info(
         f"Hybrid search started | query={query} | top_k={top_k} | candidate_pool={candidate_pool} | topics={topics}"
@@ -131,8 +123,7 @@ def hybrid_search(query, top_k=3, candidate_pool=15, topics=None):
         f"Semantic candidates found | count={len(semantic_candidates)}"
     )
 
-    found_companies = kbs.extract_companies(query)
-    bm25_rows = kbs.get_content(found_companies)
+    bm25_rows = kbs.get_content(company=company, ticker=ticker)
 
     if topics:
         bm25_rows = [row for row in bm25_rows if row["topic"] in topics]
@@ -181,6 +172,16 @@ def hybrid_search(query, top_k=3, candidate_pool=15, topics=None):
             row.get("similarity", 0)
         ),
         reverse=True
+    )
+
+    # Harde eindfilter op gevraagde entity
+    if ticker:
+        ranked_rows = [row for row in ranked_rows if row.get("ticker") == ticker]
+    elif company:
+        ranked_rows = [row for row in ranked_rows if row.get("company") == company]
+
+    logger.info(
+        f"Ranked rows after hard entity filter | company={company} | ticker={ticker} | count={len(ranked_rows)}"
     )
 
     selected = pick_hybrid_balanced_results(ranked_rows, top_k=top_k)

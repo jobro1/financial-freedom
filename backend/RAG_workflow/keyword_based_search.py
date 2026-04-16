@@ -110,18 +110,18 @@ def tokenize(text):
     return filtered_tokens
 
 
-def get_content(found_companies):
+def get_content(company=None, ticker=None):
     """
     Haalt content uit de database.
-    - Als bedrijven zijn gevonden in de query: filter op ticker
+    - Als ticker is gevonden: filter hard op ticker
+    - Anders als company is gevonden: filter op company
     - Anders: pak de meest recente algemene data
     """
     conn = get_connection()
 
     try:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
-            if found_companies:
-                tickers = [entity[1] for entity in found_companies]
+            if ticker:
                 sql = """
                     SELECT
                         id,
@@ -133,10 +133,28 @@ def get_content(found_companies):
                         url,
                         metadata
                     FROM financial_insights
-                    WHERE ticker = ANY(%s)
+                    WHERE ticker = %s
                     ORDER BY event_date DESC
                 """
-                cur.execute(sql, (tickers,))
+                cur.execute(sql, (ticker,))
+
+            elif company:
+                sql = """
+                    SELECT
+                        id,
+                        company,
+                        ticker,
+                        topic,
+                        event_date,
+                        content,
+                        url,
+                        metadata
+                    FROM financial_insights
+                    WHERE company = %s
+                    ORDER BY event_date DESC
+                """
+                cur.execute(sql, (company,))
+
             else:
                 sql = """
                     SELECT
@@ -157,7 +175,7 @@ def get_content(found_companies):
             rows = cur.fetchall()
 
             logger.info(
-                f"Keyword DB content loaded | found_companies={found_companies} | rows_count={len(rows)}"
+                f"Keyword DB content loaded | company={company} | ticker={ticker} | rows_count={len(rows)}"
             )
     finally:
         conn.close()
@@ -263,7 +281,11 @@ if __name__ == "__main__":
     # query = "What are the general market trends?"
 
     found_companies = extract_companies(query)
-    rows = get_content(found_companies)
+
+    company = found_companies[0][0] if found_companies else None
+    ticker = found_companies[0][1] if found_companies else None
+
+    rows = get_content(company = company, ticker = ticker)
 
     if not rows:
         print("No data found in database.")

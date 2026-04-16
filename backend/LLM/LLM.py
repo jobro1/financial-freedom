@@ -183,6 +183,21 @@ def call_ollama(messages_for_model):
     response = ollama.chat(model=LLM, messages=messages_for_model)
     return response["message"]["content"]
 
+def extract_company_and_ticker_from_message(message: str):
+    from RAG_workflow.semantic_vector_search import extract_company_and_ticker
+    return extract_company_and_ticker(message)
+
+
+def get_last_company_from_history(chat_history):
+    for message in reversed(chat_history):
+        if message.get("role") == "user":
+            company, ticker = extract_company_and_ticker_from_message(
+                message.get("content", "")
+            )
+            if company or ticker:
+                return company, ticker
+    return None, None
+
 
 def build_out_of_scope_response(chat_id, chat_history, storage_dir, user_message):
     assistant_message = (
@@ -222,6 +237,16 @@ def chat_with_ollama(chat_id, user_message):
         os.makedirs(storage_dir)
 
     chat_id, chat_history = load_chat_history(storage_dir, chat_id)
+
+    current_company, current_ticker = extract_company_and_ticker_from_message(user_message)
+    last_company, last_ticker = get_last_company_from_history(chat_history)
+
+    if current_ticker and last_ticker and current_ticker != last_ticker:
+        logger.info(
+            f"Ticker switch detected, resetting chat history | "
+            f"chat_id={chat_id} | old_ticker={last_ticker} | new_ticker={current_ticker}"
+        )
+        chat_history = []
 
     logger.info(
         f"Incoming chat request | chat_id={chat_id} | message={user_message}"
@@ -292,7 +317,8 @@ def chat_with_ollama(chat_id, user_message):
             {"role": "system", "content": system_prompt}
         ]
 
-        messages_for_model.extend(chat_history)
+        recent_history = chat_history[-4:] if chat_history else []
+        messages_for_model.extend(recent_history)
 
         messages_for_model.append({
             "role": "user",
