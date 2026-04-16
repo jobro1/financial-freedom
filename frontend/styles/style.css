@@ -116,7 +116,7 @@ body::before {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 28px;
+    gap: 0px;
     text-align: center;
     margin-bottom: 26px;
     padding: 12px 20px 4px;
@@ -172,7 +172,7 @@ body::before {
 }
 
 .palm {
-    font-size: 58px;
+    font-size: 80px;
     line-height: 1;
     user-select: none;
     filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.28));
