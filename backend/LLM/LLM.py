@@ -4,6 +4,7 @@ import os
 import sys
 import ollama
 import time
+from datetime import datetime
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
@@ -19,6 +20,61 @@ logger = setup_logger("mira.llm")
 LLM = "gemma3:1b"
 chat_location = "./chats/"
 
+def parse_event_date(value):
+    logger.info(f"parse_event_date called | raw_value={value}")
+
+    if value is None:
+        logger.warning("parse_event_date received None")
+        return datetime.min
+
+    if isinstance(value, datetime):
+        logger.info("parse_event_date received datetime object")
+        return value
+
+    try:
+        parsed_value = datetime.fromisoformat(str(value))
+        logger.info(f"parse_event_date success | parsed_value={parsed_value}")
+        return parsed_value
+
+    except Exception as e:
+        logger.warning(
+            f"parse_event_date failed | raw_value={value} | error={str(e)}"
+        )
+        return datetime.min
+
+
+def get_latest_price_row(search_results):
+    logger.info(
+        f"get_latest_price_row called | total_rows={len(search_results)}"
+    )
+
+    price_rows = [
+        row for row in search_results
+        if row.get("topic") == "price"
+    ]
+
+    logger.info(
+        f"Price rows filtered | count={len(price_rows)}"
+    )
+
+    if not price_rows:
+        logger.warning("No price rows found")
+        return None
+
+    latest_row = max(
+        price_rows,
+        key=lambda row: parse_event_date(row.get("event_date"))
+    )
+
+    logger.info(
+        f"Latest price row selected | "
+        f"id={latest_row.get('id')} | "
+        f"company={latest_row.get('company')} | "
+        f"ticker={latest_row.get('ticker')} | "
+        f"event_date={latest_row.get('event_date')}"
+    )
+
+    return latest_row
 
 def is_financial_query(query: str) -> bool:
     query_lower = query.lower()
@@ -41,19 +97,52 @@ def is_financial_query(query: str) -> bool:
 
 
 def build_context_block(search_results):
+    logger.info(
+        f"build_context_block called | results_count={len(search_results)}"
+    )
+
     if not search_results:
+        logger.warning("build_context_block no search results available")
         return "No context available."
 
     context_parts = []
 
+    latest_price_row = get_latest_price_row(search_results)
+    latest_price_id = latest_price_row.get("id") if latest_price_row else None
+
+    logger.info(
+        f"Latest price row resolved | latest_price_id={latest_price_id}"
+    )
+
     for row in search_results:
+        row_id = row.get("id")
+        topic = row.get("topic")
+        company = row.get("company")
+        ticker = row.get("ticker")
+
+        # Alleen nieuwste price row tonen
+        if topic == "price" and row_id != latest_price_id:
+            logger.info(
+                f"Skipping older price row | "
+                f"id={row_id} | company={company} | ticker={ticker}"
+            )
+            continue
+
         metadata = row.get("metadata") or {}
         content = (row.get("content") or "")[:300]
 
+        logger.info(
+            f"Adding row to context | "
+            f"id={row_id} | company={company} | "
+            f"ticker={ticker} | topic={topic}"
+        )
+
         context_parts.append(f"""
 Source:
-Company: {row.get('company')}
-Topic: {row.get('topic')}
+Company: {company}
+Ticker: {ticker}
+Topic: {topic}
+Event date: {row.get('event_date')}
 
 Signals:
 - Recommendation: {metadata.get('recommendation')}
@@ -64,8 +153,15 @@ Content summary:
 {content}
 """.strip())
 
-    return "\n\n".join(context_parts)
+    result = "\n\n".join(context_parts)
 
+    logger.info(
+        f"build_context_block completed | "
+        f"context_blocks={len(context_parts)} | "
+        f"context_length={len(result)}"
+    )
+
+    return result
 
 def build_sources(search_results):
     sources = []
@@ -96,45 +192,136 @@ STRICT RULES:
 - Use content ONLY as supporting context.
 - If the question is not financial or not supported by the retrieved context, say that the question is outside the scope of this application.
 - Never give an investment recommendation unless the context clearly supports it.
+- Always include the sections in exactly this order:
+  1. Advice:
+  2. Current price:
+  3. Conclusion:
+- If a current price exists in the context, you MUST show it.
+- If multiple prices exist, use the most recent one only.
+- The Conclusion must be clear but concise.
+- The Conclusion must contain a maximum of 5 sentences.
 
-If you mention concepts like P/E, revenue, pipeline or valuation without them appearing in the context, the answer is incorrect.
+REQUIRED OUTPUT FORMAT:
 
-OUTPUT FORMAT:
+Advice:
+[Invest / Hold / Avoid]
+
+Current price:
+[Most recent current price from the context, or "Not available"]
 
 Conclusion:
-[Explain the decision clearly]
-
-Positive signals:
-- [From signals, supported by content]
-
-Negative signals or risks:
-- [Only if present]
-
-Final advice:
-[Invest / Hold / Avoid]
+[A clear explanation in maximum 5 sentences]
 
 CONTEXT:
 {context_block}
 """.strip()
 
-
 def extract_signals(search_results):
+    logger.info(
+        f"extract_signals called | rows_count={len(search_results)}"
+    )
+
     signals = {
         "recommendations": [],
-        "price_signal": None
+        "price_signal": None,
+        "current_price": None,
+        "latest_price_date": None
     }
 
     for row in search_results:
         metadata = row.get("metadata") or {}
 
-        if metadata.get("recommendation"):
-            signals["recommendations"].append(metadata["recommendation"])
+        recommendation = metadata.get("recommendation")
 
-        if metadata.get("signal"):
-            signals["price_signal"] = metadata["signal"]
+        if recommendation:
+            signals["recommendations"].append(recommendation)
+
+            logger.info(
+                f"Recommendation found | "
+                f"id={row.get('id')} | "
+                f"company={row.get('company')} | "
+                f"ticker={row.get('ticker')} | "
+                f"value={recommendation}"
+            )
+
+    latest_price_row = get_latest_price_row(search_results)
+
+    if latest_price_row:
+        metadata = latest_price_row.get("metadata") or {}
+
+        signals["price_signal"] = metadata.get("signal")
+        signals["current_price"] = metadata.get("current_price")
+        signals["latest_price_date"] = str(
+            latest_price_row.get("event_date")
+        )
+
+        logger.info(
+            f"Latest price signal extracted | "
+            f"id={latest_price_row.get('id')} | "
+            f"ticker={latest_price_row.get('ticker')} | "
+            f"price_signal={signals['price_signal']} | "
+            f"current_price={signals['current_price']} | "
+            f"latest_price_date={signals['latest_price_date']}"
+        )
+    else:
+        logger.warning("No latest price row found for signals")
+
+    logger.info(
+        f"extract_signals completed | "
+        f"recommendations_count={len(signals['recommendations'])}"
+    )
 
     return signals
 
+
+def format_current_price(signals):
+    logger.info(
+        f"format_current_price called | "
+        f"raw_price={signals.get('current_price')} | "
+        f"date={signals.get('latest_price_date')}"
+    )
+
+    current_price = signals.get("current_price")
+    latest_price_date = signals.get("latest_price_date")
+
+    if current_price is None:
+        logger.warning("No current price available")
+        return "Not available"
+
+    try:
+        price_value = float(current_price)
+        price_text = f"${price_value:.2f}"
+
+        logger.info(
+            f"Price converted to float successfully | "
+            f"formatted_price={price_text}"
+        )
+
+    except (TypeError, ValueError) as e:
+        logger.warning(
+            f"Price conversion failed | "
+            f"raw_price={current_price} | error={str(e)}"
+        )
+
+        price_text = str(current_price)
+
+    if latest_price_date:
+        result = (
+            f"{price_text} "
+            f"(latest price date: {latest_price_date})"
+        )
+
+        logger.info(
+            f"format_current_price completed | result={result}"
+        )
+
+        return result
+
+    logger.info(
+        f"format_current_price completed | result={price_text}"
+    )
+
+    return price_text
 
 def determine_decision(signals):
     positive = 0
@@ -319,37 +506,42 @@ def chat_with_ollama(chat_id, user_message):
 
         recent_history = chat_history[-4:] if chat_history else []
         messages_for_model.extend(recent_history)
-
         messages_for_model.append({
             "role": "user",
             "content": f"""
-Use the context below to explain the decision.
+        Use the context below to answer the question.
 
-Decision: {decision}
+        Decision:
+        {decision}
 
-Instructions:
-- Use signals as primary reasoning
-- Use content summaries only as support
-- Do NOT introduce new financial concepts
-- If the context is not clearly relevant to the user question, say the question is outside scope
+        Latest current price:
+        {format_current_price(signals)}
 
-Question:
-{user_message}
+        Latest price date:
+        {signals.get("latest_price_date")}
 
-Structure:
+        Rules:
+        - Use only the provided context
+        - Do not introduce external knowledge
+        - Follow the exact output format
+        - The Conclusion must be concise
+        - The Conclusion must contain no more than 5 sentences
+        - Mention the most important positive and negative points only
 
-Conclusion:
-Explain the decision clearly.
+        Required format:
 
-Positive signals:
-- Only include these if present in the context
+        Advice:
+        {decision}
 
-Negative signals or risks:
-- Only include these if present in the context
+        Current price:
+        {signals.get("current_price") if signals.get("current_price") is not None else "Not available"}
 
-Final advice:
-{decision}
-"""
+        Conclusion:
+        Write a clear explanation in no more than 5 sentences.
+
+        Question:
+        {user_message}
+        """
         })
 
         try:
@@ -357,8 +549,11 @@ Final advice:
             assistant_message = call_ollama(messages_for_model)
             assistant_message = assistant_message.strip()
 
-            if "Final advice:" not in assistant_message:
-                assistant_message += f"\n\nFinal advice:\n{decision}"
+            assistant_message = enforce_answer_format(
+                assistant_message,
+                decision,
+                signals
+            )
 
             logger.info(
                 f"Ollama response generated | chat_id={chat_id} | response_length={len(assistant_message)}"
@@ -394,3 +589,42 @@ Final advice:
             "decision": decision
         }
     }
+
+def enforce_answer_format(assistant_message, decision, signals):
+    logger.info(
+        f"enforce_answer_format called | "
+        f"decision={decision} | "
+        f"assistant_message_length={len(assistant_message)}"
+    )
+
+    price_text = format_current_price(signals)
+
+    logger.info(
+        f"Price text prepared for final answer | price_text={price_text}"
+    )
+
+    conclusion = assistant_message.strip()
+
+    if "Conclusion:" in assistant_message:
+        logger.info("Conclusion section found in assistant message")
+        _, _, tail = assistant_message.partition("Conclusion:")
+        conclusion = tail.strip()
+    else:
+        logger.info("No explicit Conclusion section found, using full assistant message")
+
+    if not conclusion:
+        logger.warning("Conclusion was empty, applying fallback conclusion")
+        conclusion = "Based on the retrieved context, this is the most appropriate advice."
+
+    formatted_answer = (
+        f"Advice:\n{decision}\n\n"
+        f"Current price:\n{price_text}\n\n"
+        f"Conclusion:\n{conclusion}"
+    )
+
+    logger.info(
+        f"enforce_answer_format completed | "
+        f"formatted_length={len(formatted_answer)}"
+    )
+
+    return formatted_answer
