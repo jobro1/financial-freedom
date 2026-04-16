@@ -52,7 +52,6 @@ body {
 body {
     position: relative;
     overflow-x: hidden;
-    padding: 26px 20px 32px;
 }
 
 body::before {
