@@ -3,12 +3,22 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>MIRA</title>
+    <title>MIRA | Creating Your Financial Freedom</title>
     <link rel="stylesheet" type="text/css" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
     <div class="app-wrapper">
-        <h2>MIRA</h2>
+        <div class="hero-header">
+            <div class="palm palm-left">🌴</div>
+
+            <div class="brand-block">
+                <p class="brand-kicker">Your AI finance companion</p>
+                <h1>MIRA</h1>
+                <p class="brand-subtitle">Creating Your Financial Freedom</p>
+            </div>
+
+            <div class="palm palm-right">🌴</div>
+        </div>
 
         <div id="container">
             <div id="chatbox">
@@ -24,7 +34,7 @@
                         type="text"
                         name="question"
                         id="chat-input"
-                        placeholder="Type your question..."
+                        placeholder="Ask MIRA about a stock, trend, or investment..."
                         required
                     >
                     <button type="submit" id="chat-button">Send</button>
@@ -58,6 +68,7 @@
                 </div>
             </div>
         </div>
+
     </div>
 
     <script>
