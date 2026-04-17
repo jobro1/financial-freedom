@@ -1,0 +1,23 @@
+meta {
+  name: POST continue chat
+  type: http
+  seq: 4
+}
+
+post {
+  url: http://127.0.0.1:8000/chat
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "chat_id": "UUID_from_first_chat_here",
+    "message": "What was the number I asked you to remember? Only respond with the number"
+  }
+}
+
+settings {
+  encodeUrl: true
+  timeout: 0
+}
